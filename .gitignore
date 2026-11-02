@@ -1,0 +1,17 @@
+venv/
+venv-api/
+.env
+vpn.db
+vpn.db-wal
+vpn.db-shm
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+miniapp/node_modules/
+miniapp/dist/
+configs/
+*.pem
+*.key
+.venv/
+node_modules/

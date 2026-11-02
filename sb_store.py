@@ -1,0 +1,604 @@
+"""SQLite access for sing-box accounts. Existing AmneziaWG tables are untouched."""
+
+import secrets
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+
+ALLOWED_ACCOUNT_FIELDS = {
+    "display_name",
+    "status",
+    "expires_at",
+    "traffic_limit_bytes",
+    "traffic_used_bytes",
+    "traffic_up_bytes",
+    "traffic_down_bytes",
+    "traffic_period",
+    "traffic_reset_at",
+    "max_sessions",
+    "vless_enabled",
+    "hy2_enabled",
+    "vless_uuid",
+    "hy2_password",
+    "clash_name",
+    "legacy_preserved",
+}
+
+
+def utcnow_str() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def migrate_schema(cur):
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sb_accounts (
+            telegram_id INTEGER PRIMARY KEY
+                REFERENCES users(telegram_id) ON DELETE CASCADE,
+            display_name TEXT,
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'blocked')),
+            expires_at TEXT,
+            traffic_limit_bytes INTEGER,
+            traffic_used_bytes INTEGER NOT NULL DEFAULT 0,
+            traffic_up_bytes INTEGER NOT NULL DEFAULT 0,
+            traffic_down_bytes INTEGER NOT NULL DEFAULT 0,
+            traffic_period TEXT NOT NULL DEFAULT 'month'
+                CHECK (traffic_period IN ('month', 'total')),
+            traffic_reset_at TEXT,
+            max_sessions INTEGER,
+            vless_enabled INTEGER NOT NULL DEFAULT 1,
+            hy2_enabled INTEGER NOT NULL DEFAULT 1,
+            vless_uuid TEXT,
+            hy2_password TEXT,
+            clash_name TEXT NOT NULL UNIQUE,
+            sub_token TEXT,
+            legacy_preserved INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    columns = {row[1] for row in cur.execute("PRAGMA table_info(sb_accounts)")}
+    if "sub_token" not in columns:
+        cur.execute("ALTER TABLE sb_accounts ADD COLUMN sub_token TEXT")
+    missing = cur.execute(
+        "SELECT telegram_id FROM sb_accounts WHERE sub_token IS NULL OR sub_token = ''"
+    ).fetchall()
+    for row in missing:
+        cur.execute(
+            "UPDATE sb_accounts SET sub_token = ? WHERE telegram_id = ?",
+            (secrets.token_urlsafe(32), row[0]),
+        )
+    cur.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_sb_accounts_sub_token ON sb_accounts(sub_token)"
+    )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sb_traffic_cursor (
+            conn_id TEXT PRIMARY KEY,
+            telegram_id INTEGER,
+            last_up INTEGER NOT NULL,
+            last_down INTEGER NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sb_traffic_samples (
+            telegram_id INTEGER NOT NULL,
+            bucket_start TEXT NOT NULL,
+            up_bytes INTEGER NOT NULL DEFAULT 0,
+            down_bytes INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (telegram_id, bucket_start)
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sb_session_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            telegram_id INTEGER NOT NULL,
+            protocol TEXT NOT NULL,
+            source_ip TEXT NOT NULL,
+            started_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            ended_at TEXT
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_sb_sessions_open
+        ON sb_session_events(telegram_id, ended_at, source_ip)
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sb_audit (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            actor_telegram_id INTEGER,
+            action TEXT NOT NULL,
+            target_telegram_id INTEGER,
+            detail TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sb_control (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+        """
+    )
+
+
+def _con():
+    from database import _connect
+
+    return _connect()
+
+
+def ensure_user_row(telegram_id: int, display_name: str | None = None):
+    con = _con()
+    con.execute(
+        """
+        INSERT OR IGNORE INTO users (telegram_id, telegram_first_name)
+        VALUES (?, ?)
+        """,
+        (telegram_id, display_name),
+    )
+    con.commit()
+    con.close()
+
+
+def count_accounts() -> int:
+    con = _con()
+    count = con.execute("SELECT COUNT(*) FROM sb_accounts").fetchone()[0]
+    con.close()
+    return int(count)
+
+
+def get_account(telegram_id: int):
+    con = _con()
+    row = con.execute(
+        """
+        SELECT a.*, u.telegram_username, u.telegram_first_name
+        FROM sb_accounts a
+        LEFT JOIN users u ON u.telegram_id = a.telegram_id
+        WHERE a.telegram_id = ?
+        """,
+        (telegram_id,),
+    ).fetchone()
+    con.close()
+    return dict(row) if row else None
+
+
+def list_accounts():
+    con = _con()
+    rows = con.execute(
+        """
+        SELECT a.*, u.telegram_username, u.telegram_first_name
+        FROM sb_accounts a
+        LEFT JOIN users u ON u.telegram_id = a.telegram_id
+        ORDER BY a.created_at, a.telegram_id
+        """
+    ).fetchall()
+    con.close()
+    return [dict(row) for row in rows]
+
+
+def create_account(
+    telegram_id: int,
+    *,
+    display_name: str | None = None,
+    status: str = "active",
+    expires_at: str | None = None,
+    traffic_limit_bytes: int | None = None,
+    traffic_period: str = "month",
+    traffic_reset_at: str | None = None,
+    max_sessions: int | None = None,
+    vless_enabled: bool = True,
+    hy2_enabled: bool = True,
+    vless_uuid: str | None = None,
+    hy2_password: str | None = None,
+    legacy_preserved: bool = False,
+):
+    if status not in {"active", "blocked"}:
+        raise ValueError("Invalid status")
+    if traffic_period not in {"month", "total"}:
+        raise ValueError("Invalid traffic period")
+    ensure_user_row(telegram_id, display_name)
+    now = utcnow_str()
+    con = _con()
+    con.execute(
+        """
+        INSERT INTO sb_accounts (
+            telegram_id, display_name, status, expires_at, traffic_limit_bytes,
+            traffic_period, traffic_reset_at, max_sessions, vless_enabled,
+            hy2_enabled, vless_uuid, hy2_password, clash_name, sub_token,
+            legacy_preserved, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            telegram_id,
+            display_name,
+            status,
+            expires_at,
+            traffic_limit_bytes,
+            traffic_period,
+            traffic_reset_at,
+            max_sessions,
+            int(vless_enabled),
+            int(hy2_enabled),
+            vless_uuid or str(uuid.uuid4()),
+            hy2_password or secrets.token_urlsafe(24),
+            f"tg-{telegram_id}",
+            secrets.token_urlsafe(32),
+            int(legacy_preserved),
+            now,
+            now,
+        ),
+    )
+    con.commit()
+    con.close()
+    return get_account(telegram_id)
+
+
+def ensure_account(telegram_id: int, display_name: str | None = None):
+    """Create an unlimited sing-box account on first sight. Return (account, created)."""
+    existing = get_account(telegram_id)
+    if existing:
+        return existing, False
+    try:
+        return create_account(telegram_id, display_name=display_name), True
+    except sqlite3.IntegrityError:
+        found = get_account(telegram_id)
+        if not found:
+            raise
+        return found, False
+
+
+def get_account_by_sub_token(token: str):
+    con = _con()
+    row = con.execute(
+        """
+        SELECT a.*, u.telegram_username, u.telegram_first_name
+        FROM sb_accounts a
+        LEFT JOIN users u ON u.telegram_id = a.telegram_id
+        WHERE a.sub_token = ?
+        """,
+        (token,),
+    ).fetchone()
+    con.close()
+    return dict(row) if row else None
+
+
+def update_account(telegram_id: int, **fields):
+    unknown = set(fields) - ALLOWED_ACCOUNT_FIELDS
+    if unknown:
+        raise ValueError(f"Unknown account fields: {sorted(unknown)}")
+    if not fields:
+        return get_account(telegram_id)
+    if "status" in fields and fields["status"] not in {"active", "blocked"}:
+        raise ValueError("Invalid status")
+    if "traffic_period" in fields and fields["traffic_period"] not in {"month", "total"}:
+        raise ValueError("Invalid traffic period")
+    assignments = [f"{name} = ?" for name in fields]
+    values = list(fields.values())
+    assignments.append("updated_at = ?")
+    values.append(utcnow_str())
+    values.append(telegram_id)
+    con = _con()
+    cur = con.execute(
+        f"UPDATE sb_accounts SET {', '.join(assignments)} WHERE telegram_id = ?",
+        values,
+    )
+    con.commit()
+    con.close()
+    if cur.rowcount != 1:
+        raise KeyError(f"Unknown sing-box account: {telegram_id}")
+    return get_account(telegram_id)
+
+
+def delete_account(telegram_id: int) -> bool:
+    con = _con()
+    cur = con.execute("DELETE FROM sb_accounts WHERE telegram_id = ?", (telegram_id,))
+    con.commit()
+    con.close()
+    return cur.rowcount == 1
+
+
+def add_traffic(telegram_id: int, up_bytes: int, down_bytes: int, bucket_start: str):
+    if up_bytes < 0 or down_bytes < 0:
+        raise ValueError("Traffic deltas must be non-negative")
+    if up_bytes == 0 and down_bytes == 0:
+        return
+    now = utcnow_str()
+    con = _con()
+    con.execute("BEGIN IMMEDIATE")
+    cur = con.execute(
+        """
+        UPDATE sb_accounts
+        SET traffic_used_bytes = traffic_used_bytes + ?,
+            traffic_up_bytes = traffic_up_bytes + ?,
+            traffic_down_bytes = traffic_down_bytes + ?,
+            updated_at = ?
+        WHERE telegram_id = ?
+        """,
+        (up_bytes + down_bytes, up_bytes, down_bytes, now, telegram_id),
+    )
+    if cur.rowcount != 1:
+        con.rollback()
+        con.close()
+        return
+    con.execute(
+        """
+        INSERT INTO sb_traffic_samples (telegram_id, bucket_start, up_bytes, down_bytes)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(telegram_id, bucket_start) DO UPDATE SET
+            up_bytes = up_bytes + excluded.up_bytes,
+            down_bytes = down_bytes + excluded.down_bytes
+        """,
+        (telegram_id, bucket_start, up_bytes, down_bytes),
+    )
+    con.commit()
+    con.close()
+
+
+def reset_traffic_counters(telegram_id: int, reset_at: str | None):
+    con = _con()
+    con.execute(
+        """
+        UPDATE sb_accounts
+        SET traffic_used_bytes = 0,
+            traffic_up_bytes = 0,
+            traffic_down_bytes = 0,
+            traffic_reset_at = ?,
+            updated_at = ?
+        WHERE telegram_id = ?
+        """,
+        (reset_at, utcnow_str(), telegram_id),
+    )
+    con.commit()
+    con.close()
+
+
+def load_cursors() -> dict[str, tuple[int, int, int | None]]:
+    con = _con()
+    rows = con.execute(
+        "SELECT conn_id, telegram_id, last_up, last_down FROM sb_traffic_cursor"
+    ).fetchall()
+    con.close()
+    return {
+        row["conn_id"]: (row["last_up"], row["last_down"], row["telegram_id"])
+        for row in rows
+    }
+
+
+def save_cursors(cursors: dict[str, tuple[int, int, int | None]]):
+    """Replace the cursor set in one transaction so a crash cannot double-count."""
+    now = utcnow_str()
+    con = _con()
+    con.execute("BEGIN IMMEDIATE")
+    existing = {
+        row[0]
+        for row in con.execute("SELECT conn_id FROM sb_traffic_cursor").fetchall()
+    }
+    for conn_id, (up, down, telegram_id) in cursors.items():
+        con.execute(
+            """
+            INSERT INTO sb_traffic_cursor (
+                conn_id, telegram_id, last_up, last_down, updated_at
+            ) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(conn_id) DO UPDATE SET
+                telegram_id = excluded.telegram_id,
+                last_up = excluded.last_up,
+                last_down = excluded.last_down,
+                updated_at = excluded.updated_at
+            """,
+            (conn_id, telegram_id, up, down, now),
+        )
+    stale = existing - set(cursors)
+    if stale:
+        con.executemany(
+            "DELETE FROM sb_traffic_cursor WHERE conn_id = ?",
+            [(conn_id,) for conn_id in stale],
+        )
+    con.commit()
+    con.close()
+
+
+def list_samples(telegram_id: int, limit: int = 288):
+    con = _con()
+    rows = con.execute(
+        """
+        SELECT bucket_start, up_bytes, down_bytes
+        FROM sb_traffic_samples
+        WHERE telegram_id = ?
+        ORDER BY bucket_start DESC
+        LIMIT ?
+        """,
+        (telegram_id, limit),
+    ).fetchall()
+    con.close()
+    return [dict(row) for row in reversed(rows)]
+
+
+def list_open_sessions():
+    con = _con()
+    rows = con.execute(
+        """
+        SELECT * FROM sb_session_events
+        WHERE ended_at IS NULL
+        ORDER BY started_at
+        """
+    ).fetchall()
+    con.close()
+    return [dict(row) for row in rows]
+
+
+def apply_session_snapshot(observed: list[dict], seen_at: str):
+    """Open, refresh, or close session rows from one successful Clash snapshot."""
+    con = _con()
+    con.execute("BEGIN IMMEDIATE")
+    open_rows = con.execute(
+        "SELECT * FROM sb_session_events WHERE ended_at IS NULL"
+    ).fetchall()
+    index = {
+        (row["telegram_id"], row["protocol"], row["source_ip"]): row
+        for row in open_rows
+    }
+    seen = set()
+    for item in observed:
+        key = (item["telegram_id"], item["protocol"], item["source_ip"])
+        seen.add(key)
+        current = index.get(key)
+        if current:
+            con.execute(
+                "UPDATE sb_session_events SET last_seen_at = ? WHERE id = ?",
+                (seen_at, current["id"]),
+            )
+        else:
+            con.execute(
+                """
+                INSERT INTO sb_session_events (
+                    telegram_id, protocol, source_ip, started_at, last_seen_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (key[0], key[1], key[2], seen_at, seen_at),
+            )
+    for key, row in index.items():
+        if key not in seen:
+            con.execute(
+                "UPDATE sb_session_events SET ended_at = ?, last_seen_at = ? WHERE id = ?",
+                (seen_at, seen_at, row["id"]),
+            )
+    con.commit()
+    con.close()
+
+
+def list_session_events(telegram_id: int, limit: int = 100):
+    con = _con()
+    rows = con.execute(
+        """
+        SELECT id, protocol, source_ip, started_at, last_seen_at, ended_at
+        FROM sb_session_events
+        WHERE telegram_id = ?
+        ORDER BY started_at DESC, id DESC
+        LIMIT ?
+        """,
+        (telegram_id, limit),
+    ).fetchall()
+    con.close()
+    return [dict(row) for row in rows]
+
+
+def active_source_ips(telegram_id: int | None = None) -> dict[int, set[str]]:
+    con = _con()
+    if telegram_id is None:
+        rows = con.execute(
+            """
+            SELECT telegram_id, source_ip FROM sb_session_events
+            WHERE ended_at IS NULL
+            """
+        ).fetchall()
+    else:
+        rows = con.execute(
+            """
+            SELECT telegram_id, source_ip FROM sb_session_events
+            WHERE ended_at IS NULL AND telegram_id = ?
+            """,
+            (telegram_id,),
+        ).fetchall()
+    con.close()
+    grouped: dict[int, set[str]] = {}
+    for row in rows:
+        grouped.setdefault(row["telegram_id"], set()).add(row["source_ip"])
+    return grouped
+
+
+def add_audit(actor_telegram_id: int | None, action: str, target_telegram_id: int | None, detail: str | None):
+    con = _con()
+    con.execute(
+        """
+        INSERT INTO sb_audit (actor_telegram_id, action, target_telegram_id, detail)
+        VALUES (?, ?, ?, ?)
+        """,
+        (actor_telegram_id, action, target_telegram_id, detail),
+    )
+    con.commit()
+    con.close()
+
+
+def list_audit(limit: int = 50):
+    con = _con()
+    rows = con.execute(
+        """
+        SELECT id, actor_telegram_id, action, target_telegram_id, detail, created_at
+        FROM sb_audit
+        ORDER BY id DESC
+        LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+    con.close()
+    return [dict(row) for row in rows]
+
+
+def dashboard_counts(now_str: str) -> dict:
+    con = _con()
+    row = con.execute(
+        """
+        SELECT
+            COUNT(*) AS total,
+            SUM(
+                CASE
+                    WHEN status = 'active'
+                     AND (expires_at IS NULL OR expires_at > ?)
+                     AND (
+                        traffic_limit_bytes IS NULL
+                        OR traffic_used_bytes < traffic_limit_bytes
+                     )
+                    THEN 1 ELSE 0
+                END
+            ) AS active,
+            SUM(CASE WHEN status = 'blocked' THEN 1 ELSE 0 END) AS blocked,
+            SUM(
+                CASE
+                    WHEN expires_at IS NOT NULL AND expires_at <= ? THEN 1 ELSE 0
+                END
+            ) AS expired,
+            COALESCE(SUM(traffic_used_bytes), 0) AS traffic_used_bytes
+        FROM sb_accounts
+        """,
+        (now_str, now_str),
+    ).fetchone()
+    con.close()
+    return {
+        "total": row["total"] or 0,
+        "active": row["active"] or 0,
+        "blocked": row["blocked"] or 0,
+        "expired": row["expired"] or 0,
+        "traffic_used_bytes": row["traffic_used_bytes"] or 0,
+    }
+
+
+def prune_history(older_than: str):
+    con = _con()
+    con.execute(
+        "DELETE FROM sb_traffic_samples WHERE bucket_start < ?",
+        (older_than,),
+    )
+    con.execute(
+        """
+        DELETE FROM sb_session_events
+        WHERE ended_at IS NOT NULL AND ended_at < ?
+        """,
+        (older_than,),
+    )
+    con.commit()
+    con.close()

@@ -1,0 +1,15 @@
+[Unit]
+Description=VPN Mini App API
+After=network.target sing-box.service
+Wants=sing-box.service
+
+[Service]
+User=root
+WorkingDirectory=/root/vpn-manager
+EnvironmentFile=/root/vpn-manager/.env
+ExecStart=/root/vpn-manager/venv-api/bin/uvicorn api.main:app --host 127.0.0.1 --port 8787
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
