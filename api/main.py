@@ -132,6 +132,7 @@ def create_app(settings: Settings) -> FastAPI:
             "role": role,
             "telegram_id": telegram_id,
             "expires_in": 12 * 3600,
+            "endpoint_host": settings.endpoint_host,
         }
 
     @app.get("/sub/{token}")

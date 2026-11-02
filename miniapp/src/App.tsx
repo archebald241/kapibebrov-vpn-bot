@@ -8,6 +8,7 @@ import { bootTelegram, waitForInitData } from "./telegram";
 
 export function App() {
   const [role, setRole] = useState<Role | null>(null);
+  const [host, setHost] = useState("");
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
 
@@ -30,6 +31,7 @@ export function App() {
         .then((result) => {
           if (cancelled) return;
           setRole(result.role);
+          setHost(result.endpoint_host || "");
         })
         .catch((exc: Error) => {
           if (!cancelled) setError(exc.message);
@@ -58,7 +60,7 @@ export function App() {
     <main className="shell">
       <header className="top">
         <div className="brand">
-          <span className="eyebrow">vpn.kapitanov.site</span>
+          <span className="eyebrow">{host || "VPN"}</span>
           <h1>{role === "admin" ? "Управление" : "Кабинет"}</h1>
         </div>
         <nav className="nav">
