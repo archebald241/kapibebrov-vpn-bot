@@ -1,4 +1,4 @@
-"""SQLite access for sing-box accounts. Existing AmneziaWG tables are untouched."""
+"""SQLite access for sing-box accounts."""
 
 import secrets
 import sqlite3

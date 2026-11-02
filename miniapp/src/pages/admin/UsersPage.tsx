@@ -1,17 +1,14 @@
 import { useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
-import type { ClientState, UnlinkedAwg } from "../../api/types";
+import type { ClientState } from "../../api/types";
 import { reasonText, tariffText } from "../../format";
-import { loadUnlinkedAwg } from "./userApi";
 import { loadUsers } from "./usersApi";
 
 export function UsersPage() {
   const [users, setUsers] = useState<ClientState[]>([]);
-  const [unlinked, setUnlinked] = useState<UnlinkedAwg[]>([]);
   const [error, setError] = useState("");
   useEffect(() => {
     loadUsers().then(setUsers).catch((exc: Error) => setError(exc.message));
-    loadUnlinkedAwg().then((data) => setUnlinked(data.clients)).catch(() => undefined);
   }, []);
 
   return (
@@ -20,7 +17,6 @@ export function UsersPage() {
         <h2>Пользователи</h2>
         <NavLink className="primary" to="/admin/users/new">Создать пользователя</NavLink>
       </div>
-      {unlinked.length ? <p className="muted">Свободных конфигов AmneziaWG: {unlinked.length}. Привязка — в карточке пользователя.</p> : null}
       {error ? <p className="bad">{error}</p> : null}
       {users.map((user) => (
         <NavLink className="card user-link" key={user.telegram_id} to={`/admin/users/${user.telegram_id}`}>

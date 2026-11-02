@@ -1,17 +1,17 @@
 # VPN Mini App
 
-Панель Telegram для VLESS Reality и Hysteria2. AmneziaWG и текущий бот остаются отдельными: Mini App только добавляет учёт sing-box.
+Панель Telegram для одной подписки VLESS через WebSocket. Бот только открывает Mini App.
 
 ## Архитектура
 
-- `vpn-manager.service` — существующий бот AmneziaWG. Второй процесс бота не запускается.
+- `vpn-manager.service` — Telegram-бот. Второй процесс бота не запускается.
 - `vpn-miniapp.service` — FastAPI на `127.0.0.1:8787`.
 - Nginx публикует Mini App на `https://vpn.kapitanov.site:8444`. Порт 443 занят VLESS Reality и не используется.
 - `sing-box.service` — боевой VPN. Меняются только списки `users` и локальный Clash API `127.0.0.1:9090`.
 - База `/root/vpn-manager/vpn.db`. Старые таблицы `users`, `configs`, `peer_state` не удаляются.
 
 ```text
-Telegram -> бот (AmneziaWG) и Mini App
+Telegram -> бот и Mini App
 Mini App -> Nginx :8444 -> FastAPI -> SQLite
 FastAPI -> менеджер конфига -> sing-box
 FastAPI -> Clash API 127.0.0.1:9090
@@ -19,7 +19,7 @@ FastAPI -> Clash API 127.0.0.1:9090
 
 ## Структура
 
-- `bot.py`, `database.py`, `awg_manager` / `panel_client.py` — прежний бот.
+- `bot.py`, `database.py` — бот и общая база.
 - `sb_store.py` — новые таблицы sing-box.
 - `singbox/` — генерация, проверка и откат конфига.
 - `services/` — срок, дельты трафика, наблюдаемые source IP.
@@ -60,7 +60,7 @@ cd /root/vpn-manager/miniapp && npm install && npm run build
 
 Исходный пользователь sing-box записан администратору без смены UUID и пароля. Сброс этих ключей требует отдельного подтверждения.
 
-Удаление в панели удаляет только запись sing-box, не конфиги AmneziaWG.
+Удаление в панели удаляет запись sing-box.
 
 ## Что реально ограничивает доступ
 
@@ -108,7 +108,7 @@ rm /etc/nginx/sites-enabled/vpn-miniapp
 nginx -t && systemctl reload nginx
 ```
 
-Бот AmneziaWG при этом не останавливается. Если кнопка Mini App мешает, очистите `MINIAPP_URL` и перезапустите только `vpn-manager.service`.
+Бот при этом не останавливается. Если кнопка Mini App мешает, очистите `MINIAPP_URL` и перезапустите только `vpn-manager.service`.
 
 ## Проверки
 

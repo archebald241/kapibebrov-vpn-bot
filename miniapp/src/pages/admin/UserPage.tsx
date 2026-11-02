@@ -1,24 +1,15 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import type { AwgList, ClientState, UnlinkedAwg } from "../../api/types";
-import { AwgConfigList } from "../../components/AwgConfigList";
+import type { ClientState } from "../../api/types";
 import { formatBytes, formatDate, reasonText, tariffText } from "../../format";
 import {
-  assignAwg,
   blockUser,
-  createUserAwg,
-  deleteUserAwg,
-  disableAwg,
-  enableAwg,
   extendUser,
-  loadUnlinkedAwg,
   loadUser,
-  loadUserAwg,
   makeUnlimited,
   patchUser,
   removeUser,
   resetCredentials,
-  setAwgLimit as saveAwgMax,
   unblockUser,
 } from "./userApi";
 
@@ -27,14 +18,10 @@ export function UserPage() {
   const navigate = useNavigate();
   const id = Number(params.id);
   const [user, setUser] = useState<ClientState | null>(null);
-  const [awg, setAwg] = useState<AwgList | null>(null);
-  const [unlinked, setUnlinked] = useState<UnlinkedAwg[]>([]);
   const [error, setError] = useState("");
   const [fresh, setFresh] = useState("");
   const [limit, setLimit] = useState("");
   const [sessions, setSessions] = useState("");
-  const [awgLimit, setAwgLimit] = useState("");
-  const [attachId, setAttachId] = useState("");
 
   function loadProfile() {
     return loadUser(id).then((item) => {
@@ -44,18 +31,9 @@ export function UserPage() {
     });
   }
 
-  function loadAwg() {
-    return loadUserAwg(id).then((item) => {
-      setAwg(item);
-      setAwgLimit(String(item.max_configs));
-    });
-  }
-
   useEffect(() => {
     setError("");
     loadProfile().catch((exc: Error) => setError(exc.message));
-    loadAwg().catch((exc: Error) => setError(exc.message));
-    loadUnlinkedAwg().then((data) => setUnlinked(data.clients)).catch(() => undefined);
   }, [id]);
 
   if (error && !user) return <p className="bad">{error}</p>;
@@ -71,18 +49,6 @@ export function UserPage() {
     }
   }
 
-  async function runAwg(action: () => Promise<unknown>) {
-    setError("");
-    try {
-      await action();
-      await loadAwg();
-      const data = await loadUnlinkedAwg();
-      setUnlinked(data.clients);
-    } catch (exc) {
-      setError(exc instanceof Error ? exc.message : "Action failed");
-    }
-  }
-
   function saveLimits(event: FormEvent) {
     event.preventDefault();
     run(() => patchUser(id, {
@@ -92,11 +58,6 @@ export function UserPage() {
       max_sessions: sessions === "" ? null : Number(sessions),
       vless_enabled: user!.vless_enabled,
     }));
-  }
-
-  function saveAwgLimit(event: FormEvent) {
-    event.preventDefault();
-    runAwg(() => saveAwgMax(id, Number(awgLimit)));
   }
 
   return (
@@ -136,42 +97,6 @@ export function UserPage() {
         <label className="field"><span>VLESS</span><input type="checkbox" checked={user.vless_enabled} onChange={(event) => setUser({ ...user, vless_enabled: event.target.checked })} /></label>
         <button className="primary" type="submit">Сохранить</button>
       </form>
-      <section className="card stack">
-        <div className="row">
-          <h2>AmneziaWG</h2>
-          <span className="muted">{awg ? `${awg.used}/${awg.max_configs}` : "…"}</span>
-        </div>
-        <p className="muted">Лимит — сколько конфигов AmneziaWG может быть у этого Telegram. Лишние старые отключаются.</p>
-        <form className="row" onSubmit={saveAwgLimit}>
-          <label className="field">Лимит конфигов<input value={awgLimit} onChange={(event) => setAwgLimit(event.target.value)} /></label>
-          <button className="ghost" type="submit">Сохранить лимит</button>
-        </form>
-        <button className="primary" type="button" disabled={Boolean(awg && awg.used >= awg.max_configs)} onClick={() => runAwg(() => createUserAwg(id))}>Добавить конфиг</button>
-        {unlinked.length ? (
-          <form className="stack" onSubmit={(event) => {
-            event.preventDefault();
-            if (!attachId) return;
-            runAwg(() => assignAwg(id, attachId));
-          }}>
-            <label className="field">Свободный конфиг
-              <select value={attachId} onChange={(event) => setAttachId(event.target.value)}>
-                <option value="">Выберите</option>
-                {unlinked.map((item) => <option key={item.client_id} value={item.client_id}>{item.name || item.client_id}</option>)}
-              </select>
-            </label>
-            <button className="ghost" type="submit">Привязать к этому пользователю</button>
-          </form>
-        ) : null}
-        <AwgConfigList
-          items={awg?.configs || []}
-          onEnable={(item) => runAwg(() => enableAwg(id, item.id))}
-          onDisable={(item) => runAwg(() => disableAwg(id, item.id))}
-          onDelete={(item) => {
-            if (!window.confirm(`Удалить конфиг #${item.slot}?`)) return;
-            runAwg(() => deleteUserAwg(id, item.id));
-          }}
-        />
-      </section>
       <section className="card">
         <h2>Наблюдения</h2>
         {user.history && user.history.connections.length ? user.history.connections.map((item) => (

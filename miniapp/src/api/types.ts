@@ -59,26 +59,6 @@ export type ClientState = {
   };
 };
 
-export type AwgConfig = {
-  id: number;
-  slot: number;
-  name: string;
-  state: "online" | "offline" | "disabled" | "limited";
-  address: string | null;
-};
-
-export type AwgList = {
-  configs: AwgConfig[];
-  used: number;
-  max_configs: number;
-};
-
-export type UnlinkedAwg = {
-  client_id: string;
-  name: string;
-  enabled: boolean;
-};
-
 export type Dashboard = {
   total: number;
   active: number;

@@ -13,7 +13,7 @@ import database
 import sb_store
 from api.auth import AuthError, http_auth_error, issue_token, validate_init_data
 from api.dependencies import RateLimiter, enforce_rate
-from api.routes import admin, awg, client
+from api.routes import admin, client
 from api.runtime import build_manager, push_accounts
 from api.settings import Settings, load_settings
 from api.worker import EnforcementLoop
@@ -75,19 +75,6 @@ def create_app(settings: Settings) -> FastAPI:
         if settings.import_legacy:
             state = import_legacy_account(settings.config_path, min(settings.admin_ids))
             log.info("Legacy sing-box import result: %s", state)
-        try:
-            from panel_client import PanelClient
-            from services.awg import link_existing_clients
-
-            linked = link_existing_clients(PanelClient())
-            log.info(
-                "Amnezia profiles linked: created=%s imported=%s unlinked=%s",
-                linked["created"],
-                linked["imported"],
-                linked["unlinked"],
-            )
-        except Exception:
-            log.exception("Amnezia profile link failed")
         logging.getLogger("uvicorn.access").addFilter(_RedactSubscriptionPath())
         thread = None
         if settings.background:
@@ -170,8 +157,6 @@ def create_app(settings: Settings) -> FastAPI:
         )
 
     app.include_router(client.router)
-    app.include_router(awg.router)
-    app.include_router(awg.admin_router)
     app.include_router(admin.router)
     return app
 

@@ -1,5 +1,5 @@
 import { request } from "../../api/http";
-import type { AwgList, ClientState, UnlinkedAwg } from "../../api/types";
+import type { ClientState } from "../../api/types";
 
 export function loadUser(id: number) {
   return request<ClientState>(`/api/admin/users/${id}`);
@@ -39,40 +39,3 @@ export function removeUser(id: number, confirmLegacy: boolean) {
   });
 }
 
-export function loadUserAwg(id: number) {
-  return request<AwgList>(`/api/admin/users/${id}/awg`);
-}
-
-export function createUserAwg(id: number) {
-  return request<AwgList>(`/api/admin/users/${id}/awg`, { method: "POST", body: "{}" });
-}
-
-export function setAwgLimit(id: number, maxConfigs: number) {
-  return request<AwgList>(`/api/admin/users/${id}/awg/limit`, {
-    method: "POST",
-    body: JSON.stringify({ max_configs: maxConfigs }),
-  });
-}
-
-export function assignAwg(id: number, clientId: string) {
-  return request<AwgList>(`/api/admin/users/${id}/awg/assign`, {
-    method: "POST",
-    body: JSON.stringify({ client_id: clientId }),
-  });
-}
-
-export function enableAwg(id: number, configId: number) {
-  return request<AwgList>(`/api/admin/users/${id}/awg/${configId}/enable`, { method: "POST", body: "{}" });
-}
-
-export function disableAwg(id: number, configId: number) {
-  return request<AwgList>(`/api/admin/users/${id}/awg/${configId}/disable`, { method: "POST", body: "{}" });
-}
-
-export function deleteUserAwg(id: number, configId: number) {
-  return request<AwgList>(`/api/admin/users/${id}/awg/${configId}`, { method: "DELETE" });
-}
-
-export function loadUnlinkedAwg() {
-  return request<{ clients: UnlinkedAwg[] }>("/api/admin/awg/unlinked");
-}
