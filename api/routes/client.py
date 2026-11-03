@@ -43,13 +43,13 @@ def history(request: Request):
         "traffic": samples,
         "connections": events,
         "traffic_note": (
-            "Traffic is summed from Clash API polls about every 5 seconds. "
-            "Bytes after the last poll and before a stream closes can be missed. "
-            "Stored totals survive a sing-box restart and are not added twice."
+            "Трафик суммируется из опросов Clash API примерно раз в 5 секунд. "
+            "Байты после последнего опроса и до закрытия потока могут не попасть в сумму. "
+            "Накопленное значение переживает рестарт sing-box и не начисляется повторно."
         ),
         "connection_note": (
-            "Connection history lists source addresses actually observed. "
-            "An empty list means no observation has been stored yet."
+            "История подключений — это source IP, которые сервер реально видел. "
+            "Пустой список значит, что наблюдений ещё не было."
         ),
     }
 

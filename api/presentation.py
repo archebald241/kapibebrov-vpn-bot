@@ -9,9 +9,9 @@ from services.reconcile import account_view
 from singbox.generator import public_ws_material
 
 SESSION_NOTE = (
-    "Active sessions are distinct source addresses seen by Clash API. "
-    "sing-box 1.13.19 cannot reject the handshake when the limit is exceeded. "
-    "Extra addresses are closed on the next poll. Devices behind one NAT share an address."
+    "Сессии — это разные source IP, которые видит Clash API. "
+    "Лимит не отклоняет рукопожатие: лишний адрес закрывается на следующем опросе. "
+    "Два устройства за одним NAT выглядят как одно, а смена IP мобильной сети — как новая сессия."
 )
 
 

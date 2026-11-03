@@ -1,7 +1,9 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
+import { Alert, Button, Card, CardContent, Checkbox, FormControlLabel, Stack, TextField, Typography } from "@mui/material";
 import { useNavigate, useParams } from "react-router-dom";
 import type { ClientState } from "../../api/types";
 import { formatBytes, formatDate, reasonText, tariffText } from "../../format";
+import { usePoll } from "../../usePoll";
 import {
   blockUser,
   extendUser,
@@ -22,28 +24,28 @@ export function UserPage() {
   const [fresh, setFresh] = useState("");
   const [limit, setLimit] = useState("");
   const [sessions, setSessions] = useState("");
+  const seeded = useRef<number | null>(null);
 
-  function loadProfile() {
-    return loadUser(id).then((item) => {
+  usePoll(() => {
+    loadUser(id).then((item) => {
       setUser(item);
-      setLimit(item.traffic_limit_bytes === null ? "" : String(item.traffic_limit_bytes / 1000 ** 3));
-      setSessions(item.max_sessions === null ? "" : String(item.max_sessions));
-    });
-  }
+      if (seeded.current !== id) {
+        seeded.current = id;
+        setLimit(item.traffic_limit_bytes === null ? "" : String(item.traffic_limit_bytes / 1000 ** 3));
+        setSessions(item.max_sessions === null ? "" : String(item.max_sessions));
+      }
+    }).catch((exc: Error) => setError(exc.message));
+  }, 15000, [id]);
 
-  useEffect(() => {
-    setError("");
-    loadProfile().catch((exc: Error) => setError(exc.message));
-  }, [id]);
-
-  if (error && !user) return <p className="bad">{error}</p>;
-  if (!user) return <p className="muted">Загрузка…</p>;
+  if (error && !user) return <Alert severity="error">{error}</Alert>;
+  if (!user) return <Typography color="text.secondary">Загрузка…</Typography>;
 
   async function run(action: () => Promise<unknown>) {
     setError("");
     try {
       await action();
-      await loadProfile();
+      const item = await loadUser(id);
+      setUser(item);
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : "Action failed");
     }
@@ -61,48 +63,70 @@ export function UserPage() {
   }
 
   return (
-    <div className="stack">
-      <section className="card stack">
-        <div className="row">
-          <h2>{user.display_name || user.telegram_id}</h2>
-          <span>{reasonText(user.block_reason) || "активен"}</span>
-        </div>
-        <p className="muted">ID {user.telegram_id} · создан {formatDate(user.created_at)} · {tariffText(user)}</p>
-        <p className="muted">Трафик {formatBytes(user.traffic_used_bytes)} из {formatBytes(user.traffic_limit_bytes)}. Сессии {user.active_sessions}{user.max_sessions === null ? " / без лимита" : ` / ${user.max_sessions}`}.</p>
-        <div className="actions">
-          <button className="ghost" type="button" onClick={() => run(() => blockUser(id))}>Блок</button>
-          <button className="ghost" type="button" onClick={() => run(() => unblockUser(id))}>Разблок</button>
-          <button className="ghost" type="button" onClick={() => run(() => extendUser(id, 30))}>+30 дней</button>
-          <button className="ghost" type="button" onClick={() => run(() => makeUnlimited(id))}>Бессрочно</button>
-          <button className="ghost" type="button" onClick={() => run(async () => {
-            const confirmLegacy = user.legacy_preserved ? window.confirm("Сбросить исходные ключи текущего сервера?") : true;
-            if (!confirmLegacy) return;
-            const result = await resetCredentials(id, Boolean(user.legacy_preserved));
-            setFresh(`Новый UUID ${result.account.vless_uuid || ""}`);
-          })}>Сбросить ключи</button>
-          <button className="danger" type="button" onClick={() => run(async () => {
-            const confirmLegacy = user.legacy_preserved ? window.confirm("Удалить исходный доступ? Текущий клиент перестанет подключаться.") : window.confirm("Удалить доступ sing-box?");
-            if (!confirmLegacy) return;
-            await removeUser(id, Boolean(user.legacy_preserved));
-            navigate("/admin/users");
-          })}>Удалить</button>
-        </div>
-        {fresh ? <pre className="secret">{fresh}</pre> : null}
-        {error ? <p className="bad">{error}</p> : null}
-      </section>
-      <form className="card stack" onSubmit={saveLimits}>
-        <h2>Ограничения</h2>
-        <label className="field">Трафик, ГБ<input value={limit} onChange={(event) => setLimit(event.target.value)} placeholder="пусто = безлимит" /></label>
-        <label className="field">Одновременные source IP<input value={sessions} onChange={(event) => setSessions(event.target.value)} placeholder="пусто = без лимита" /></label>
-        <label className="field"><span>VLESS</span><input type="checkbox" checked={user.vless_enabled} onChange={(event) => setUser({ ...user, vless_enabled: event.target.checked })} /></label>
-        <button className="primary" type="submit">Сохранить</button>
-      </form>
-      <section className="card">
-        <h2>Наблюдения</h2>
-        {user.history && user.history.connections.length ? user.history.connections.map((item) => (
-          <div className="row" key={item.id}><span>{item.protocol} · {item.source_ip}</span><span className="muted">{formatDate(item.started_at)}</span></div>
-        )) : <p className="muted">Подключений этого пользователя ещё не было.</p>}
-      </section>
-    </div>
+    <Stack spacing={1.5}>
+      <Card>
+        <CardContent>
+          <Stack spacing={1.5}>
+            <Stack direction="row" sx={{ justifyContent: "space-between", gap: 1 }}>
+              <Typography variant="h2">{user.display_name || user.telegram_id}</Typography>
+              <Typography color={user.block_reason ? "warning.main" : "success.main"}>{reasonText(user.block_reason) || "активен"}</Typography>
+            </Stack>
+            <Typography color="text.secondary">ID {user.telegram_id}{user.username ? ` · @${user.username}` : ""} · создан {formatDate(user.created_at)} · {tariffText(user)}</Typography>
+            <Typography color="text.secondary">Трафик {formatBytes(user.traffic_used_bytes)} из {formatBytes(user.traffic_limit_bytes)}. Сессии {user.active_sessions}{user.max_sessions === null ? " / без лимита" : ` / ${user.max_sessions}`}.</Typography>
+            <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
+              {user.status === "pending" ? <Button variant="contained" onClick={() => run(() => unblockUser(id))}>Принять</Button> : null}
+              {user.status === "pending" ? <Button color="warning" onClick={() => run(() => blockUser(id))}>Отклонить</Button> : null}
+              {user.status !== "pending" ? <Button onClick={() => run(() => blockUser(id))}>Блок</Button> : null}
+              {user.status === "blocked" ? <Button onClick={() => run(() => unblockUser(id))}>Разблок</Button> : null}
+              <Button onClick={() => run(() => extendUser(id, 30))}>+30 дней</Button>
+              <Button onClick={() => run(() => makeUnlimited(id))}>Бессрочно</Button>
+              <Button onClick={() => run(async () => {
+                const confirmLegacy = user.legacy_preserved ? window.confirm("Сбросить исходные ключи текущего сервера?") : true;
+                if (!confirmLegacy) return;
+                const result = await resetCredentials(id, Boolean(user.legacy_preserved));
+                setFresh(`Новый UUID ${result.account.vless_uuid || ""}`);
+              })}>Сбросить ключи</Button>
+              <Button color="error" onClick={() => run(async () => {
+                const confirmLegacy = user.legacy_preserved ? window.confirm("Удалить исходный доступ? Текущий клиент перестанет подключаться.") : window.confirm("Удалить доступ sing-box?");
+                if (!confirmLegacy) return;
+                await removeUser(id, Boolean(user.legacy_preserved));
+                navigate("/admin/users");
+              })}>Удалить</Button>
+            </Stack>
+            {fresh ? <Typography sx={{ fontFamily: "ui-monospace, monospace", wordBreak: "break-all" }}>{fresh}</Typography> : null}
+            {error ? <Alert severity="error">{error}</Alert> : null}
+          </Stack>
+        </CardContent>
+      </Card>
+      <Card component="form" onSubmit={saveLimits}>
+        <CardContent>
+          <Stack spacing={2}>
+            <Typography variant="h2">Ограничения</Typography>
+            <TextField label="Трафик, ГБ" placeholder="пусто = безлимит" value={limit} onChange={(event) => setLimit(event.target.value)} />
+            <TextField label="Одновременные source IP" placeholder="пусто = без лимита" value={sessions} onChange={(event) => setSessions(event.target.value)} />
+            <FormControlLabel
+              control={<Checkbox checked={user.vless_enabled} onChange={(event) => setUser({ ...user, vless_enabled: event.target.checked })} />}
+              label="VLESS"
+            />
+            <Button type="submit" variant="contained">Сохранить</Button>
+          </Stack>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardContent>
+          <Typography variant="h2">Наблюдения</Typography>
+          {user.history && user.history.connections.length ? (
+            <Stack spacing={1} sx={{ mt: 1 }}>
+              {user.history.connections.map((item) => (
+                <Stack key={item.id} direction="row" sx={{ justifyContent: "space-between" }}>
+                  <Typography>{item.protocol} · {item.source_ip}</Typography>
+                  <Typography color="text.secondary">{formatDate(item.started_at)}</Typography>
+                </Stack>
+              ))}
+            </Stack>
+          ) : <Typography color="text.secondary" sx={{ mt: 1 }}>Подключений этого пользователя ещё не было.</Typography>}
+        </CardContent>
+      </Card>
+    </Stack>
   );
 }

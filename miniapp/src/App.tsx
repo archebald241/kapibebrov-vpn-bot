@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { Alert, AppBar, Box, Button, Container, Stack, Toolbar, Typography } from "@mui/material";
+import { Link as RouterLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import type { Role } from "./api/types";
 import { auth, loadToken } from "./api/session";
 import { AdminPage } from "./pages/admin/AdminPage";
@@ -11,6 +12,7 @@ export function App() {
   const [host, setHost] = useState("");
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
+  const location = useLocation();
 
   useEffect(() => {
     let cancelled = false;
@@ -45,34 +47,49 @@ export function App() {
     };
   }, []);
 
-  if (!ready) return <main className="shell"><p className="muted">Открываем панель…</p></main>;
+  if (!ready) {
+    return (
+      <Container maxWidth="sm" sx={{ py: 4 }}>
+        <Typography color="text.secondary">Открываем панель…</Typography>
+      </Container>
+    );
+  }
   if (!role || !loadToken()) {
     return (
-      <main className="shell">
-        <p className="eyebrow">VPN</p>
-        <h1>Панель недоступна</h1>
-        <p className="muted">{error || "Нет сессии Telegram."}</p>
-      </main>
+      <Container maxWidth="sm" sx={{ py: 4 }}>
+        <Typography variant="overline" color="text.secondary">VPN</Typography>
+        <Typography variant="h1" sx={{ mt: 1 }}>Панель недоступна</Typography>
+        <Typography color="text.secondary" sx={{ mt: 1 }}>{error || "Нет сессии Telegram."}</Typography>
+      </Container>
     );
   }
 
+  const section = location.pathname.startsWith("/admin") ? "/admin" : "/app";
+
   return (
-    <main className="shell">
-      <header className="top">
-        <div className="brand">
-          <span className="eyebrow">{host || "VPN"}</span>
-          <h1>{role === "admin" ? "Управление" : "Кабинет"}</h1>
-        </div>
-        <nav className="nav">
-        <NavLink className={({ isActive }) => (isActive ? "active" : "")} to="/app">Кабинет</NavLink>
-        {role === "admin" ? <NavLink className={({ isActive }) => (isActive ? "active" : "")} to="/admin">Админ</NavLink> : null}
-      </nav>
-      </header>
-      <Routes>
-        <Route path="/" element={<Navigate to={role === "admin" ? "/admin" : "/app"} replace />} />
-        <Route path="/app" element={<ClientPage />} />
-        <Route path="/admin/*" element={role === "admin" ? <AdminPage /> : <Navigate to="/app" replace />} />
-      </Routes>
-    </main>
+    <Box sx={{ pb: 4 }}>
+      <AppBar position="sticky" color="transparent" elevation={0} sx={{ borderBottom: 1, borderColor: "divider" }}>
+        <Toolbar sx={{ alignItems: "center", gap: 1 }}>
+          <Box sx={{ flexGrow: 1 }}>
+            <Typography variant="overline" color="text.secondary">{host || "VPN"}</Typography>
+            <Typography variant="h1">{role === "admin" ? "Управление" : "Кабинет"}</Typography>
+          </Box>
+          <Stack direction="row" spacing={1}>
+            <Button component={RouterLink} to="/app" variant={section === "/app" ? "contained" : "text"}>Кабинет</Button>
+            {role === "admin" ? (
+              <Button component={RouterLink} to="/admin" variant={section === "/admin" ? "contained" : "text"}>Админ</Button>
+            ) : null}
+          </Stack>
+        </Toolbar>
+      </AppBar>
+      <Container maxWidth="sm" sx={{ pt: 2 }}>
+        <Routes>
+          <Route path="/" element={<Navigate to={role === "admin" ? "/admin" : "/app"} replace />} />
+          <Route path="/app" element={<ClientPage />} />
+          <Route path="/admin/*" element={role === "admin" ? <AdminPage /> : <Navigate to="/app" replace />} />
+          <Route path="*" element={<Alert severity="warning">Страница не найдена</Alert>} />
+        </Routes>
+      </Container>
+    </Box>
   );
 }

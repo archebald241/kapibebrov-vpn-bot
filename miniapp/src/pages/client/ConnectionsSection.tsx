@@ -1,36 +1,58 @@
 import { useEffect, useState } from "react";
+import { Button, Card, CardContent, Stack, Typography } from "@mui/material";
 import QRCode from "qrcode";
-import { Collapse } from "../../components/Collapse";
 
-export function ConnectionsSection({ clashUrl }: { clashUrl: string | null }) {
+export function ConnectionsSection({ clashUrl, vlessLink }: { clashUrl: string | null; vlessLink: string | null }) {
+  if (!clashUrl && !vlessLink) {
+    return <Typography color="text.secondary">Ссылки скрыты, пока доступ закрыт.</Typography>;
+  }
   return (
-    <div className="stack">
-      <Collapse title="Подписка">
-        <SubscriptionBody url={clashUrl} />
-      </Collapse>
-    </div>
+    <Stack spacing={1.5}>
+      <Card>
+        <CardContent>
+          <Typography variant="h2">Подписка</Typography>
+          <Typography color="text.secondary" sx={{ mt: 1 }}>
+            В Clash или Hiddify откройте профили и добавьте ссылку как URL. Клиент получит один узел VLESS через WebSocket и будет обновлять остаток трафика сам.
+          </Typography>
+          <Secret value={clashUrl} label="Копировать подписку" />
+        </CardContent>
+      </Card>
+      <Card>
+        <CardContent>
+          <Typography variant="h2">Прямая ссылка</Typography>
+          <Typography color="text.secondary" sx={{ mt: 1 }}>
+            Для клиента без подписок. Это тот же VLESS через WebSocket.
+          </Typography>
+          <Secret value={vlessLink} label="Копировать ссылку" />
+        </CardContent>
+      </Card>
+    </Stack>
   );
 }
 
-function SubscriptionBody({ url }: { url: string | null }) {
+function Secret({ value, label }: { value: string | null; label: string }) {
   const [qr, setQr] = useState("");
   const [copied, setCopied] = useState(false);
   useEffect(() => {
-    if (!url) return;
-    QRCode.toDataURL(url, { margin: 1, width: 320 }).then(setQr).catch(() => setQr(""));
-  }, [url]);
-  if (!url) return <p className="muted">Ссылка скрыта, пока доступ закрыт.</p>;
+    if (!value) return;
+    QRCode.toDataURL(value, { margin: 1, width: 280 }).then(setQr).catch(() => setQr(""));
+  }, [value]);
+  if (!value) return null;
   return (
-    <>
-      <p className="muted">Одна ссылка-подписка. В Clash откройте профили и вставьте её как URL. Внутри один узел VLESS через WebSocket.</p>
-      <div className="secret">{url}</div>
-      <button className="primary" type="button" onClick={() => {
-        navigator.clipboard.writeText(url).then(() => {
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1500);
-        }).catch(() => undefined);
-      }}>{copied ? "Скопировано" : "Копировать ссылку"}</button>
-      {qr ? <img className="qr" alt="" src={qr} /> : null}
-    </>
+    <Stack spacing={1.5} sx={{ mt: 2 }}>
+      <Typography sx={{ wordBreak: "break-all", fontFamily: "ui-monospace, monospace", fontSize: 13 }}>{value}</Typography>
+      <Button
+        variant="contained"
+        onClick={() => {
+          navigator.clipboard.writeText(value).then(() => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+          }).catch(() => undefined);
+        }}
+      >
+        {copied ? "Скопировано" : label}
+      </Button>
+      {qr ? <img alt="" src={qr} style={{ width: 220, borderRadius: 12 }} /> : null}
+    </Stack>
   );
 }

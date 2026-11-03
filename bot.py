@@ -10,9 +10,11 @@ from telegram import (
     Update,
     WebAppInfo,
 )
-from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
-from config import BOT_TOKEN, MINIAPP_URL
+import database
+import sb_store
+from config import ADMIN_TELEGRAM_ID, BOT_TOKEN, MINIAPP_URL
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +59,45 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await send_help(update.effective_message)
 
 
+async def approve_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if query is None or query.from_user is None:
+        return
+    if query.from_user.id != ADMIN_TELEGRAM_ID:
+        await query.answer("Недостаточно прав", show_alert=True)
+        return
+    data = query.data or ""
+    prefix = "approve:"
+    if not data.startswith(prefix) or not data[len(prefix):].isdigit():
+        await query.answer()
+        return
+    telegram_id = int(data[len(prefix):])
+    account = sb_store.get_account(telegram_id)
+    if account is None:
+        await query.answer("Аккаунт не найден", show_alert=True)
+        return
+    if account.get("status") != "pending":
+        await query.answer("Уже обработан")
+        await query.edit_message_text(f"Уже обработан {telegram_id}")
+        return
+    sb_store.update_account(telegram_id, status="active")
+    sb_store.add_audit(query.from_user.id, "approve_user", telegram_id, "{}")
+    try:
+        from api.runtime import push_accounts
+        from api.settings import load_settings
+
+        push_accounts(load_settings())
+    except Exception:
+        log.exception("Approve stored the account but sing-box was not updated")
+        await query.answer("Принят, конфиг пока не обновлён")
+        await query.edit_message_text(
+            f"Принят {telegram_id}. Конфиг sing-box пока не обновлён, сверка повторит запись."
+        )
+        return
+    await query.answer("Принят")
+    await query.edit_message_text(f"Принят {telegram_id}")
+
+
 async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = (update.effective_message.text or "").strip()
     if text == BTN_HELP:
@@ -88,10 +129,14 @@ async def post_init(application: Application):
 def run_bot(token: str):
     if not token:
         raise RuntimeError("BOT_TOKEN is not set in .env")
+    if not ADMIN_TELEGRAM_ID:
+        raise RuntimeError("ADMIN_TELEGRAM_ID is not set in .env")
 
+    database.init()
     app = Application.builder().token(token).post_init(post_init).build()
     app.add_handler(CommandHandler("start", start_cmd))
     app.add_handler(CommandHandler("help", help_cmd))
+    app.add_handler(CallbackQueryHandler(approve_callback, pattern=r"^approve:\d+$"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_handler))
     log.info("Starting Telegram bot")
     app.run_polling(allowed_updates=Update.ALL_TYPES)

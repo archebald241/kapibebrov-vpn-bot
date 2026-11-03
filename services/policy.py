@@ -36,7 +36,10 @@ def _month_days(year: int, month: int) -> int:
 
 
 def block_reason(account: dict, now: datetime) -> str | None:
-    if account.get("status") != "active":
+    status = account.get("status")
+    if status == "pending":
+        return "pending"
+    if status != "active":
         return "disabled"
     expires = parse_ts(account.get("expires_at"))
     if expires is not None and expires <= now:
@@ -45,6 +48,34 @@ def block_reason(account: dict, now: datetime) -> str | None:
     if limit is not None and int(account.get("traffic_used_bytes") or 0) >= int(limit):
         return "traffic"
     return None
+
+
+def subscription_userinfo(account: dict) -> str:
+    """Clash subscription-userinfo. Zero total or expire means unlimited."""
+    upload = int(account.get("traffic_up_bytes") or 0)
+    download = int(account.get("traffic_down_bytes") or 0)
+    limit = account.get("traffic_limit_bytes")
+    total = 0 if limit is None else int(limit)
+    expires = parse_ts(account.get("expires_at"))
+    expire = 0 if expires is None else int(expires.timestamp())
+    return f"upload={upload}; download={download}; total={total}; expire={expire}"
+
+
+def traffic_poll_seconds(accounts: list[dict], now: datetime) -> float:
+    """Poll faster while an open account is within 5% of its traffic cap."""
+    for account in accounts:
+        if block_reason(account, now):
+            continue
+        limit = account.get("traffic_limit_bytes")
+        if limit is None:
+            continue
+        limit_int = int(limit)
+        if limit_int <= 0:
+            continue
+        used = int(account.get("traffic_used_bytes") or 0)
+        if used * 100 >= limit_int * 95:
+            return 1.0
+    return 5.0
 
 
 def protocol_included(account: dict, protocol: str, now: datetime) -> bool:

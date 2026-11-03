@@ -29,6 +29,78 @@ def utcnow_str() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
+_ACCOUNT_COLUMNS = (
+    "telegram_id",
+    "display_name",
+    "status",
+    "expires_at",
+    "traffic_limit_bytes",
+    "traffic_used_bytes",
+    "traffic_up_bytes",
+    "traffic_down_bytes",
+    "traffic_period",
+    "traffic_reset_at",
+    "max_sessions",
+    "vless_enabled",
+    "hy2_enabled",
+    "vless_uuid",
+    "hy2_password",
+    "clash_name",
+    "sub_token",
+    "legacy_preserved",
+    "created_at",
+    "updated_at",
+)
+
+ACCOUNT_STATUSES = {"active", "blocked", "pending"}
+
+
+def _accounts_ddl() -> str:
+    return """
+        CREATE TABLE sb_accounts (
+            telegram_id INTEGER PRIMARY KEY
+                REFERENCES users(telegram_id) ON DELETE CASCADE,
+            display_name TEXT,
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'blocked', 'pending')),
+            expires_at TEXT,
+            traffic_limit_bytes INTEGER,
+            traffic_used_bytes INTEGER NOT NULL DEFAULT 0,
+            traffic_up_bytes INTEGER NOT NULL DEFAULT 0,
+            traffic_down_bytes INTEGER NOT NULL DEFAULT 0,
+            traffic_period TEXT NOT NULL DEFAULT 'month'
+                CHECK (traffic_period IN ('month', 'total')),
+            traffic_reset_at TEXT,
+            max_sessions INTEGER,
+            vless_enabled INTEGER NOT NULL DEFAULT 1,
+            hy2_enabled INTEGER NOT NULL DEFAULT 1,
+            vless_uuid TEXT,
+            hy2_password TEXT,
+            clash_name TEXT NOT NULL UNIQUE,
+            sub_token TEXT,
+            legacy_preserved INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """
+
+
+def _ensure_pending_status(cur):
+    """SQLite cannot alter a CHECK. Rebuild the table when pending is missing."""
+    row = cur.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sb_accounts'"
+    ).fetchone()
+    if row and row[0] and "pending" in row[0]:
+        return
+    cur.execute("ALTER TABLE sb_accounts RENAME TO sb_accounts_old")
+    cur.execute(_accounts_ddl())
+    columns = ", ".join(_ACCOUNT_COLUMNS)
+    cur.execute(
+        f"INSERT INTO sb_accounts ({columns}) SELECT {columns} FROM sb_accounts_old"
+    )
+    cur.execute("DROP TABLE sb_accounts_old")
+
+
 def migrate_schema(cur):
     cur.execute(
         """
@@ -37,7 +109,7 @@ def migrate_schema(cur):
                 REFERENCES users(telegram_id) ON DELETE CASCADE,
             display_name TEXT,
             status TEXT NOT NULL DEFAULT 'active'
-                CHECK (status IN ('active', 'blocked')),
+                CHECK (status IN ('active', 'blocked', 'pending')),
             expires_at TEXT,
             traffic_limit_bytes INTEGER,
             traffic_used_bytes INTEGER NOT NULL DEFAULT 0,
@@ -70,6 +142,7 @@ def migrate_schema(cur):
             "UPDATE sb_accounts SET sub_token = ? WHERE telegram_id = ?",
             (secrets.token_urlsafe(32), row[0]),
         )
+    _ensure_pending_status(cur)
     cur.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_sb_accounts_sub_token ON sb_accounts(sub_token)"
     )
@@ -207,7 +280,7 @@ def create_account(
     hy2_password: str | None = None,
     legacy_preserved: bool = False,
 ):
-    if status not in {"active", "blocked"}:
+    if status not in ACCOUNT_STATUSES:
         raise ValueError("Invalid status")
     if traffic_period not in {"month", "total"}:
         raise ValueError("Invalid traffic period")
@@ -248,13 +321,13 @@ def create_account(
     return get_account(telegram_id)
 
 
-def ensure_account(telegram_id: int, display_name: str | None = None):
-    """Create an unlimited sing-box account on first sight. Return (account, created)."""
+def ensure_account(telegram_id: int, display_name: str | None = None, *, status: str = "pending"):
+    """Create a sing-box account on first sight. Return (account, created)."""
     existing = get_account(telegram_id)
     if existing:
         return existing, False
     try:
-        return create_account(telegram_id, display_name=display_name), True
+        return create_account(telegram_id, display_name=display_name, status=status), True
     except sqlite3.IntegrityError:
         found = get_account(telegram_id)
         if not found:
@@ -283,7 +356,7 @@ def update_account(telegram_id: int, **fields):
         raise ValueError(f"Unknown account fields: {sorted(unknown)}")
     if not fields:
         return get_account(telegram_id)
-    if "status" in fields and fields["status"] not in {"active", "blocked"}:
+    if "status" in fields and fields["status"] not in ACCOUNT_STATUSES:
         raise ValueError("Invalid status")
     if "traffic_period" in fields and fields["traffic_period"] not in {"month", "total"}:
         raise ValueError("Invalid traffic period")
@@ -567,6 +640,7 @@ def dashboard_counts(now_str: str) -> dict:
                 END
             ) AS active,
             SUM(CASE WHEN status = 'blocked' THEN 1 ELSE 0 END) AS blocked,
+            SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
             SUM(
                 CASE
                     WHEN expires_at IS NOT NULL AND expires_at <= ? THEN 1 ELSE 0
@@ -582,6 +656,7 @@ def dashboard_counts(now_str: str) -> dict:
         "total": row["total"] or 0,
         "active": row["active"] or 0,
         "blocked": row["blocked"] or 0,
+        "pending": row["pending"] or 0,
         "expired": row["expired"] or 0,
         "traffic_used_bytes": row["traffic_used_bytes"] or 0,
     }

@@ -63,10 +63,41 @@ export type Dashboard = {
   total: number;
   active: number;
   blocked: number;
+  pending: number;
   expired: number;
   traffic_used_bytes: number;
   active_sessions: number;
   session_enforcement: string;
+  clash_last_ok: number | null;
+  clash_age_seconds: number | null;
+  clash_stale: boolean;
+};
+
+export type AuditRow = {
+  id: number;
+  actor_telegram_id: number | null;
+  action: string;
+  target_telegram_id: number | null;
+  detail: string | null;
+  created_at: string;
+};
+
+export type HostSample = {
+  at: number;
+  cpu_percent: number;
+  mem_used: number;
+  mem_total: number;
+  disk_used: number;
+  disk_total: number;
+  rx_bps: number;
+  tx_bps: number;
+  iface: string;
+};
+
+export type HostMetrics = {
+  available: boolean;
+  latest?: HostSample;
+  samples: HostSample[];
 };
 
 export type ServerInfo = {

@@ -11,7 +11,14 @@ load_dotenv(BASE_DIR / ".env", override=True)
 DB_PATH = BASE_DIR / "vpn.db"
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
-ADMIN_TELEGRAM_ID = int(os.getenv("ADMIN_TELEGRAM_ID", "885909361"))
+def _admin_telegram_id() -> int:
+    raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not raw:
+        return 0
+    return int(raw)
+
+
+ADMIN_TELEGRAM_ID = _admin_telegram_id()
 MINIAPP_URL = os.getenv("MINIAPP_URL", "").strip()
 CLASH_API_URL = os.getenv("CLASH_API_URL", "http://127.0.0.1:9090").strip()
 CLASH_API_SECRET = os.getenv("CLASH_API_SECRET", "").strip()

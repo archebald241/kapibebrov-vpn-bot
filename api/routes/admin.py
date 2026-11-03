@@ -8,9 +8,11 @@ from pydantic import BaseModel, Field
 
 import sb_store
 from api.dependencies import require_admin
+from api.probes import probe_state
 from api.presentation import build_client_state
 from api.redact import redact, unredact
 from api.runtime import build_manager, push_accounts
+from services.host_metrics import series as host_series
 from services.policy import format_ts, parse_ts
 from services.reconcile import account_view, render_desired
 from singbox.generator import ConfigRejected, canonical, inbound_users
@@ -120,6 +122,7 @@ def dashboard(request: Request):
     ips = sb_store.active_source_ips()
     counts["active_sessions"] = sum(len(values) for values in ips.values())
     counts["session_enforcement"] = "source_ip_poll"
+    counts.update(probe_state.snapshot())
     return counts
 
 
@@ -317,8 +320,8 @@ def server(request: Request):
         "inbounds": inbounds,
         "backups": manager.list_backups(),
         "session_note": (
-            "Session limits close extra source IPs via Clash API. "
-            "They are not a handshake rejection."
+            "Лимит сессий закрывает лишние source IP через Clash API. "
+            "Это не отказ на рукопожатии."
         ),
     }
 
@@ -376,6 +379,12 @@ def sync(request: Request):
     admin = require_admin(request)
     _audit(admin.telegram_id, "sync", None, {})
     return _push(request)
+
+
+@router.get("/host")
+def host_metrics(request: Request):
+    require_admin(request)
+    return host_series.snapshot()
 
 
 @router.get("/audit")

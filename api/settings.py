@@ -24,6 +24,8 @@ class Settings:
 
 
 def load_settings() -> Settings:
+    if not config.ADMIN_TELEGRAM_ID:
+        raise RuntimeError("ADMIN_TELEGRAM_ID is not set in .env")
     origin = config.MINIAPP_ORIGIN
     if not origin and config.MINIAPP_URL:
         origin = config.MINIAPP_URL.rstrip("/")

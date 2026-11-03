@@ -8,7 +8,9 @@ import sb_store
 from api.runtime import push_accounts
 from api.settings import Settings
 from services.enforcement import collect_traffic, enforce_sessions
-from services.policy import block_reason, format_ts
+from api.probes import probe_state
+from services.host_metrics import series as host_series
+from services.policy import block_reason, format_ts, traffic_poll_seconds
 from singbox.clash import ClashClient, ClashError
 from singbox.generator import ConfigRejected
 
@@ -28,6 +30,7 @@ class EnforcementLoop:
         next_traffic = 0.0
         next_reconcile = 0.0
         next_prune = 0.0
+        next_metrics = 0.0
         while not self._stop.is_set():
             started = datetime.now(timezone.utc).timestamp()
             try:
@@ -36,7 +39,10 @@ class EnforcementLoop:
                 log.exception("Session enforcement step failed")
             if started >= next_traffic:
                 self._traffic()
-                next_traffic = started + 5
+                next_traffic = started + traffic_poll_seconds(sb_store.list_accounts(), datetime.now(timezone.utc))
+            if started >= next_metrics:
+                self._metrics()
+                next_metrics = started + 5
             if started >= next_reconcile:
                 self._reconcile()
                 next_reconcile = started + 30
@@ -56,6 +62,7 @@ class EnforcementLoop:
         }
         try:
             collect_traffic(self._clash)
+            probe_state.mark_clash_ok()
         except ClashError:
             log.warning("Clash API traffic poll failed")
             return
@@ -67,6 +74,12 @@ class EnforcementLoop:
             if before.get(account["telegram_id"]) is None and block_reason(account, now):
                 self._reconcile()
                 return
+
+    def _metrics(self):
+        try:
+            host_series.sample()
+        except Exception:
+            log.exception("Host sample failed")
 
     def _reconcile(self):
         try:

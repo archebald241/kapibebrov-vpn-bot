@@ -14,11 +14,12 @@ import sb_store
 from api.auth import AuthError, http_auth_error, issue_token, validate_init_data
 from api.dependencies import RateLimiter, enforce_rate
 from api.routes import admin, client
-from api.runtime import build_manager, push_accounts
+from api.runtime import build_manager
 from api.settings import Settings, load_settings
 from api.worker import EnforcementLoop
 from services.clash_profile import render_profile
-from services.policy import block_reason, protocol_included
+from services.policy import block_reason, protocol_included, subscription_userinfo
+from services.telegram_notify import notify_pending_request
 from singbox.generator import ConfigRejected, public_ws_material
 from singbox.legacy import import_legacy_account
 
@@ -42,14 +43,18 @@ class _RedactSubscriptionPath(logging.Filter):
         return True
 
 
-def _provision(settings: Settings, telegram_id: int, display_name: str | None):
-    _account, created = sb_store.ensure_account(telegram_id, display_name=display_name)
+def _provision(settings: Settings, telegram_id: int, display_name: str | None, username: str | None):
+    _account, created = sb_store.ensure_account(telegram_id, display_name=display_name, status="pending")
     if not created:
         return
-    try:
-        push_accounts(settings)
-    except (ConfigRejected, RuntimeError):
-        log.warning("New sing-box account was stored; the running config was not updated yet")
+    admin_id = min(settings.admin_ids) if settings.admin_ids else 0
+    notify_pending_request(
+        bot_token=settings.bot_token,
+        admin_id=admin_id,
+        telegram_id=telegram_id,
+        display_name=display_name,
+        username=username,
+    )
 
 
 def _subscription_yaml(settings: Settings, account: dict) -> str:
@@ -126,7 +131,7 @@ def create_app(settings: Settings) -> FastAPI:
             telegram_first_name=user.get("first_name"),
         )
         display = (user.get("first_name") or user.get("username") or "").strip() or None
-        _provision(settings, telegram_id, display)
+        _provision(settings, telegram_id, display, user.get("username"))
         return {
             "token": token,
             "role": role,
@@ -153,6 +158,7 @@ def create_app(settings: Settings) -> FastAPI:
             headers={
                 "Content-Disposition": 'attachment; filename="vpn.yaml"',
                 "Profile-Update-Interval": "12",
+                "subscription-userinfo": subscription_userinfo(account),
                 "Cache-Control": "no-store",
             },
         )
