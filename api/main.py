@@ -4,6 +4,7 @@ import logging
 import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
@@ -86,6 +87,36 @@ def _subscription_yaml(settings: Settings, account: dict) -> str:
     return render_profile(nodes=nodes)
 
 
+def _hostname(value: str) -> str:
+    text = value.strip()
+    if not text:
+        return ""
+    parsed = urlparse(text if "://" in text else f"//{text}")
+    return (parsed.hostname or "").lower()
+
+
+def _request_hostname(request: Request) -> str:
+    raw = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+    return _hostname(raw.split(",")[0])
+
+
+def _origin_allowed(origin: str, request: Request, configured: str) -> bool:
+    """Allow the configured panel and the host that actually served this request.
+
+    A domain change updates nginx before MINIAPP_ORIGIN. The browser then sends
+    the new Origin, and an exact string compare would reject the panel itself.
+    """
+    if not origin:
+        return True
+    if configured and origin.rstrip("/") == configured.rstrip("/"):
+        return True
+    origin_host = _hostname(origin)
+    if not origin_host:
+        return False
+    allowed = {host for host in (_hostname(configured), _request_hostname(request)) if host}
+    return origin_host in allowed
+
+
 def create_app(settings: Settings) -> FastAPI:
     loop = EnforcementLoop(settings)
 
@@ -113,9 +144,8 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.middleware("http")
     async def origin_guard(request: Request, call_next):
-        origin = request.headers.get("origin")
-        allowed = {settings.origin} if settings.origin else set()
-        if origin and allowed and origin not in allowed:
+        origin = request.headers.get("origin") or ""
+        if not _origin_allowed(origin, request, settings.origin):
             return JSONResponse(status_code=403, content={"detail": "Origin is not allowed"})
         return await call_next(request)
 
