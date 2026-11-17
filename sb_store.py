@@ -207,6 +207,29 @@ def migrate_schema(cur):
         )
         """
     )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sb_servers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            ip TEXT NOT NULL UNIQUE,
+            domain TEXT NOT NULL,
+            ssh_password_enc TEXT NOT NULL,
+            ws_path TEXT NOT NULL UNIQUE,
+            bootstrap_status TEXT NOT NULL DEFAULT 'never'
+                CHECK (bootstrap_status IN ('never', 'running', 'ok', 'failed')),
+            bootstrap_detail TEXT,
+            bootstrap_at TEXT,
+            reachability TEXT NOT NULL DEFAULT 'unknown'
+                CHECK (reachability IN ('unknown', 'connected', 'offline')),
+            last_sync_at TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_sb_servers_ip ON sb_servers(ip)")
+    cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_sb_servers_ws_path ON sb_servers(ws_path)")
 
 
 def _con():
@@ -677,3 +700,174 @@ def prune_history(older_than: str):
     )
     con.commit()
     con.close()
+
+
+SERVER_BOOTSTRAP_STATUSES = {"never", "running", "ok", "failed"}
+SERVER_REACHABILITY = {"unknown", "connected", "offline"}
+_SERVER_PUBLIC_FIELDS = (
+    "id",
+    "name",
+    "ip",
+    "domain",
+    "ws_path",
+    "bootstrap_status",
+    "bootstrap_detail",
+    "bootstrap_at",
+    "reachability",
+    "last_sync_at",
+    "created_at",
+    "updated_at",
+)
+
+
+def _server_public(row) -> dict:
+    data = {key: row[key] for key in _SERVER_PUBLIC_FIELDS}
+    data["password_set"] = bool(row["ssh_password_enc"])
+    return data
+
+
+def new_ws_path() -> str:
+    return f"/edge-{secrets.token_hex(4)}"
+
+
+def list_servers(*, ready_only: bool = False) -> list[dict]:
+    con = _con()
+    if ready_only:
+        rows = con.execute(
+            """
+            SELECT * FROM sb_servers
+            WHERE bootstrap_status = 'ok'
+            ORDER BY id
+            """
+        ).fetchall()
+    else:
+        rows = con.execute("SELECT * FROM sb_servers ORDER BY id").fetchall()
+    con.close()
+    return [_server_public(row) for row in rows]
+
+
+def list_servers_raw(*, ready_only: bool = False) -> list[dict]:
+    """Internal rows including encrypted password material."""
+    con = _con()
+    if ready_only:
+        rows = con.execute(
+            """
+            SELECT * FROM sb_servers
+            WHERE bootstrap_status = 'ok'
+            ORDER BY id
+            """
+        ).fetchall()
+    else:
+        rows = con.execute("SELECT * FROM sb_servers ORDER BY id").fetchall()
+    con.close()
+    return [dict(row) for row in rows]
+
+
+def get_server(server_id: int) -> dict | None:
+    con = _con()
+    row = con.execute("SELECT * FROM sb_servers WHERE id = ?", (server_id,)).fetchone()
+    con.close()
+    return _server_public(row) if row else None
+
+
+def get_server_raw(server_id: int) -> dict | None:
+    con = _con()
+    row = con.execute("SELECT * FROM sb_servers WHERE id = ?", (server_id,)).fetchone()
+    con.close()
+    return dict(row) if row else None
+
+
+def create_server(
+    *,
+    name: str,
+    ip: str,
+    domain: str,
+    ssh_password_enc: str,
+    ws_path: str | None = None,
+) -> dict:
+    path = ws_path or new_ws_path()
+    now = utcnow_str()
+    con = _con()
+    cur = con.execute(
+        """
+        INSERT INTO sb_servers (
+            name, ip, domain, ssh_password_enc, ws_path,
+            bootstrap_status, reachability, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 'never', 'unknown', ?, ?)
+        """,
+        (name.strip(), ip.strip(), domain.strip().lower(), ssh_password_enc, path, now, now),
+    )
+    server_id = int(cur.lastrowid)
+    con.commit()
+    con.close()
+    server = get_server(server_id)
+    if server is None:
+        raise RuntimeError("Server row was not created")
+    return server
+
+
+def update_server(server_id: int, **fields) -> dict | None:
+    allowed = {
+        "name",
+        "domain",
+        "ssh_password_enc",
+        "bootstrap_status",
+        "bootstrap_detail",
+        "bootstrap_at",
+        "reachability",
+        "last_sync_at",
+    }
+    updates = {key: value for key, value in fields.items() if key in allowed}
+    if "bootstrap_status" in updates and updates["bootstrap_status"] not in SERVER_BOOTSTRAP_STATUSES:
+        raise ValueError("Invalid bootstrap status")
+    if "reachability" in updates and updates["reachability"] not in SERVER_REACHABILITY:
+        raise ValueError("Invalid reachability")
+    if not updates:
+        return get_server(server_id)
+    updates["updated_at"] = utcnow_str()
+    assignments = ", ".join(f"{key} = ?" for key in updates)
+    con = _con()
+    con.execute(
+        f"UPDATE sb_servers SET {assignments} WHERE id = ?",
+        (*updates.values(), server_id),
+    )
+    con.commit()
+    con.close()
+    return get_server(server_id)
+
+
+def delete_server(server_id: int) -> bool:
+    con = _con()
+    cur = con.execute("DELETE FROM sb_servers WHERE id = ?", (server_id,))
+    con.commit()
+    deleted = cur.rowcount > 0
+    con.close()
+    return deleted
+
+
+def claim_bootstrap(server_id: int) -> dict | None:
+    """Mark bootstrap as running if it is not already running. Returns raw row."""
+    now = utcnow_str()
+    con = _con()
+    con.execute("BEGIN IMMEDIATE")
+    row = con.execute("SELECT * FROM sb_servers WHERE id = ?", (server_id,)).fetchone()
+    if row is None:
+        con.rollback()
+        con.close()
+        return None
+    if row["bootstrap_status"] == "running":
+        con.rollback()
+        con.close()
+        return None
+    con.execute(
+        """
+        UPDATE sb_servers
+        SET bootstrap_status = 'running', bootstrap_at = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (now, now, server_id),
+    )
+    con.commit()
+    refreshed = con.execute("SELECT * FROM sb_servers WHERE id = ?", (server_id,)).fetchone()
+    con.close()
+    return dict(refreshed) if refreshed else None

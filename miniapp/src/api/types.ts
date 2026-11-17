@@ -17,7 +17,11 @@ export type Protocol = {
   sni?: string | null;
 };
 
-export type Sample = { bucket_start: string; up_bytes: number; down_bytes: number };
+export type Sample = {
+  bucket_start: string;
+  up_bytes: number;
+  down_bytes: number;
+};
 
 export type SessionEvent = {
   id: number;
@@ -53,6 +57,7 @@ export type ClientState = {
   protocols: Protocol[];
   clash_subscription: string | null;
   client_config: { outbounds: unknown[] };
+  nodes?: { name: string; host: string; port: number; path: string }[];
   history?: {
     traffic: Sample[];
     connections: SessionEvent[];
@@ -103,7 +108,29 @@ export type HostMetrics = {
 export type ServerInfo = {
   apply_enabled: boolean;
   clash_api: string;
-  inbounds: { tag: string; type: string; port: number; server_name: string | null; users: number }[];
+  inbounds: {
+    tag: string;
+    type: string;
+    port: number;
+    server_name: string | null;
+    users: number;
+  }[];
   backups: { name: string; mtime: number }[];
   session_note: string;
+};
+
+export type DaughterServer = {
+  id: number;
+  name: string;
+  ip: string;
+  domain: string;
+  ws_path: string;
+  bootstrap_status: "never" | "running" | "ok" | "failed";
+  bootstrap_detail: string | null;
+  bootstrap_at: string | null;
+  reachability: "unknown" | "connected" | "offline";
+  last_sync_at: string | null;
+  password_set: boolean;
+  created_at: string;
+  updated_at: string;
 };

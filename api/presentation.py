@@ -15,6 +15,28 @@ SESSION_NOTE = (
 )
 
 
+def _subscription_nodes(account: dict, cfg: dict, *, host: str) -> list[dict]:
+    material = public_ws_material(cfg)
+    nodes = [
+        {
+            "name": "Main",
+            "host": host,
+            "port": int(material["port"]),
+            "path": material["path"],
+        }
+    ]
+    for server in sb_store.list_servers(ready_only=True):
+        nodes.append(
+            {
+                "name": server["name"],
+                "host": server["domain"],
+                "port": 443,
+                "path": server["ws_path"],
+            }
+        )
+    return nodes
+
+
 def build_client_state(account: dict, cfg: dict, *, host: str, now: datetime, subscription_base: str = "") -> dict:
     view = account_view(account, now)
     ips = sb_store.active_source_ips(account["telegram_id"]).get(account["telegram_id"], set())
@@ -25,6 +47,7 @@ def build_client_state(account: dict, cfg: dict, *, host: str, now: datetime, su
     vless_open = protocol_included(account, "vless", now)
     vless_payload = None
     vless_value = None
+    nodes = _subscription_nodes(account, cfg, host=host) if vless_open else []
     if vless_open:
         vless_value = vless_link(
             uuid=account["vless_uuid"],
@@ -38,6 +61,15 @@ def build_client_state(account: dict, cfg: dict, *, host: str, now: datetime, su
             "port": int(material["port"]),
             "path": material["path"],
         }
+    view["nodes"] = [
+        {
+            "name": node["name"],
+            "host": node["host"],
+            "port": node["port"],
+            "path": node["path"],
+        }
+        for node in nodes
+    ]
     view["protocols"] = [
         {
             "id": "vless",

@@ -13,7 +13,7 @@ import database
 import sb_store
 from api.auth import AuthError, http_auth_error, issue_token, validate_init_data
 from api.dependencies import RateLimiter, enforce_rate
-from api.routes import admin, client
+from api.routes import admin, client, servers
 from api.runtime import build_manager
 from api.settings import Settings, load_settings
 from api.worker import EnforcementLoop
@@ -59,16 +59,31 @@ def _provision(settings: Settings, telegram_id: int, display_name: str | None, u
 
 def _subscription_yaml(settings: Settings, account: dict) -> str:
     now = datetime.now(timezone.utc)
+    if not protocol_included(account, "vless", now):
+        raise ValueError("VLESS is not available for this account")
     cfg = build_manager(settings).read()
     material = public_ws_material(cfg)
-    vless = None
-    if protocol_included(account, "vless", now):
-        vless = {
-            "uuid": account["vless_uuid"],
+    uuid = account["vless_uuid"]
+    nodes = [
+        {
+            "name": "Main",
+            "host": settings.endpoint_host,
             "port": int(material["port"]),
+            "uuid": uuid,
             "path": material["path"],
         }
-    return render_profile(host=settings.endpoint_host, vless=vless)
+    ]
+    for server in sb_store.list_servers(ready_only=True):
+        nodes.append(
+            {
+                "name": server["name"],
+                "host": server["domain"],
+                "port": 443,
+                "uuid": uuid,
+                "path": server["ws_path"],
+            }
+        )
+    return render_profile(nodes=nodes)
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -165,6 +180,7 @@ def create_app(settings: Settings) -> FastAPI:
 
     app.include_router(client.router)
     app.include_router(admin.router)
+    app.include_router(servers.router)
     return app
 
 
