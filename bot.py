@@ -1,5 +1,6 @@
 """Telegram bot. Reply keyboard is Help plus the mini app button."""
 
+import asyncio
 import logging
 
 from telegram import (
@@ -78,24 +79,34 @@ async def approve_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if account.get("status") != "pending":
         await query.answer("Уже обработан")
-        await query.edit_message_text(f"Уже обработан {telegram_id}")
+        try:
+            await query.edit_message_text(f"Уже обработан {telegram_id}")
+        except Exception:
+            log.debug("Approve message was already edited", exc_info=True)
         return
+    # Persist first, ack Telegram immediately. push_accounts (and SSH to daughters)
+    # can take longer than the callback timeout and must not block the event loop.
     sb_store.update_account(telegram_id, status="active")
     sb_store.add_audit(query.from_user.id, "approve_user", telegram_id, "{}")
+    await query.answer("Принят")
     try:
         from api.runtime import push_accounts
         from api.settings import load_settings
 
-        push_accounts(load_settings())
+        await asyncio.to_thread(push_accounts, load_settings())
     except Exception:
         log.exception("Approve stored the account but sing-box was not updated")
-        await query.answer("Принят, конфиг пока не обновлён")
-        await query.edit_message_text(
-            f"Принят {telegram_id}. Конфиг sing-box пока не обновлён, сверка повторит запись."
-        )
+        try:
+            await query.edit_message_text(
+                f"Принят {telegram_id}. Конфиг sing-box пока не обновлён, сверка повторит запись."
+            )
+        except Exception:
+            log.debug("Failed to edit approve message after push error", exc_info=True)
         return
-    await query.answer("Принят")
-    await query.edit_message_text(f"Принят {telegram_id}")
+    try:
+        await query.edit_message_text(f"Принят {telegram_id}")
+    except Exception:
+        log.debug("Failed to edit approve message after success", exc_info=True)
 
 
 async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
