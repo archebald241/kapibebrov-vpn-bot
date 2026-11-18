@@ -127,6 +127,67 @@ def _precheck(client, *, domain: str, ip: str) -> list[str]:
     return notes
 
 
+def _install_singbox(client, step, log_lines: list[str]) -> None:
+    """Install sing-box via the official apt repo, with a GitHub .deb fallback."""
+    already = run(client, "command -v sing-box >/dev/null 2>&1 && sing-box version || true", check=False)
+    if already.exit_code == 0 and "sing-box version" in (already.stdout or ""):
+        log_lines.append(already.stdout.strip()[-500:])
+        return
+
+    # Primary: https://sing-box.sagernet.org/installation/package-manager/
+    repo = run(
+        client,
+        "bash -c '"
+        "set -euo pipefail; "
+        "mkdir -p /etc/apt/keyrings; "
+        "curl -fsSL https://sing-box.app/gpg.key -o /etc/apt/keyrings/sagernet.asc; "
+        "chmod a+r /etc/apt/keyrings/sagernet.asc; "
+        "printf \"%s\\n\" "
+        "\"Types: deb\" "
+        "\"URIs: https://deb.sagernet.org/\" "
+        "\"Suites: *\" "
+        "\"Components: *\" "
+        "\"Enabled: yes\" "
+        "\"Signed-By: /etc/apt/keyrings/sagernet.asc\" "
+        "> /etc/apt/sources.list.d/sagernet.sources; "
+        "export DEBIAN_FRONTEND=noninteractive; "
+        "apt-get update -y; "
+        "apt-get install -y sing-box"
+        "'",
+        timeout=600,
+        check=False,
+    )
+    if repo.ok and run(client, "command -v sing-box", check=False).ok:
+        log_lines.append((repo.stdout or "sing-box apt install ok").strip()[-1500:])
+        return
+
+    log_lines.append((repo.stderr or repo.stdout or "apt repo install failed").strip()[-1500:])
+
+    # Fallback: latest GitHub release .deb (amd64/arm64).
+    fallback = run(
+        client,
+        "bash -c '"
+        "set -euo pipefail; "
+        "arch=$(dpkg --print-architecture); "
+        "ver=$(curl -fsSL https://api.github.com/repos/SagerNet/sing-box/releases/latest | "
+        "python3 -c \"import sys,json; print(json.load(sys.stdin)[\\\"tag_name\\\"].lstrip(\\\"v\\\"))\"); "
+        "test -n \"$ver\"; "
+        "deb=\"sing-box_${ver}_linux_${arch}.deb\"; "
+        "url=\"https://github.com/SagerNet/sing-box/releases/download/v${ver}/${deb}\"; "
+        "curl -fsSL -o \"/tmp/${deb}\" \"$url\"; "
+        "dpkg -i \"/tmp/${deb}\" || apt-get install -yf; "
+        "rm -f \"/tmp/${deb}\"; "
+        "command -v sing-box"
+        "'",
+        timeout=600,
+        check=False,
+    )
+    if not fallback.ok:
+        detail = (fallback.stderr or fallback.stdout or repo.stderr or "unknown error").strip()
+        raise BootstrapError(f"sing-box install failed:\n{detail[-2000:]}")
+    log_lines.append((fallback.stdout or "sing-box github deb ok").strip()[-1500:])
+
+
 def _install(client, *, domain: str, ws_path: str, clash_secret: str) -> str:
     log_lines: list[str] = []
 
@@ -142,15 +203,7 @@ def _install(client, *, domain: str, ws_path: str, clash_secret: str) -> str:
         "apt-get install -y curl ca-certificates gnupg nginx certbot python3-certbot-nginx",
         timeout=600,
     )
-
-    # Official sing-box deb install script from SagerNet releases via apt repo helper.
-    step(
-        "bash -c '"
-        "if ! command -v sing-box >/dev/null 2>&1; then "
-        "curl -fsSL https://sing-box.app/install.sh | bash -s -- --version latest; "
-        "fi'",
-        timeout=600,
-    )
+    _install_singbox(client, step, log_lines)
     step("install -d -m 755 /etc/sing-box /var/backups/sing-box /var/www/html")
 
     singbox_cfg = _render(_SINGBOX_TEMPLATE, ws_path=ws_path, clash_secret=clash_secret)
@@ -158,9 +211,11 @@ def _install(client, *, domain: str, ws_path: str, clash_secret: str) -> str:
     check = run(client, "sing-box check -c /etc/sing-box/config.json", timeout=30)
     log_lines.append(check.stdout.strip() or "sing-box check ok")
 
+    # Ensure a stable unit that always points at our config.json (package unit may use -C).
     unit = """[Unit]
 Description=sing-box daughter
 After=network.target
+Documentation=https://sing-box.sagernet.org/
 
 [Service]
 Type=simple
