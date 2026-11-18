@@ -14,8 +14,9 @@ from pydantic import BaseModel, Field
 
 import sb_store
 from api.dependencies import require_admin
-from api.runtime import push_accounts
+from api.runtime import active_vless_users, push_accounts
 from services.daughter_bootstrap import BootstrapError, bootstrap_server
+from services.daughter_sync import sync_server_users
 from services.secrets_crypto import encrypt_secret
 
 log = logging.getLogger(__name__)
@@ -141,13 +142,28 @@ def patch_server(server_id: int, body: ServerPatchBody, request: Request):
 def _run_bootstrap(server_id: int, session_secret: str):
     try:
         bootstrap_server(server_id, session_secret)
-        # Push current UUID list immediately after a successful install.
+        # Push UUID list immediately. Prefer a direct single-server sync so a
+        # held local apply cannot skip this daughter.
         from api.settings import load_settings
 
+        settings = load_settings()
         try:
-            push_accounts(load_settings())
+            push_accounts(settings)
         except Exception:  # noqa: BLE001
-            log.exception("Post-bootstrap sync failed for server %s", server_id)
+            log.exception("Post-bootstrap push_accounts failed for server %s", server_id)
+        try:
+            row = sb_store.get_server_raw(server_id)
+            if row is None:
+                raise RuntimeError("server row missing after bootstrap")
+            result = sync_server_users(
+                row,
+                active_vless_users(),
+                session_secret=session_secret,
+            )
+            log.info("Post-bootstrap forced sync for server %s: %s", server_id, result)
+        except Exception:  # noqa: BLE001
+            log.exception("Post-bootstrap forced daughter sync failed for server %s", server_id)
+            sb_store.update_server(server_id, reachability="offline")
     except BootstrapError as exc:
         log.warning("Bootstrap failed for server %s: %s", server_id, exc)
     except Exception:  # noqa: BLE001
