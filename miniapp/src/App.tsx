@@ -5,6 +5,7 @@ import {
   Box,
   Button,
   Container,
+  IconButton,
   Stack,
   Toolbar,
   Typography,
@@ -20,6 +21,7 @@ import type { Role } from "./api/types";
 import { auth, loadToken } from "./api/session";
 import { AdminPage } from "./pages/admin/AdminPage";
 import { ClientPage } from "./pages/client/ClientPage";
+import { useThemeMode } from "./ThemeModeProvider";
 import { bootTelegram, waitForInitData } from "./telegram";
 
 export function App() {
@@ -27,6 +29,7 @@ export function App() {
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
   const location = useLocation();
+  const { mode, toggleMode } = useThemeMode();
 
   useEffect(() => {
     let cancelled = false;
@@ -101,24 +104,39 @@ export function App() {
           <Typography variant="h1" sx={{ flexGrow: 1 }}>
             VPN Kapitanov
           </Typography>
-          {role === "admin" ? (
-            <Stack direction="row" spacing={1}>
-              <Button
-                component={RouterLink}
-                to="/app"
-                variant={section === "/app" ? "contained" : "text"}
-              >
-                Кабинет
-              </Button>
-              <Button
-                component={RouterLink}
-                to="/admin"
-                variant={section === "/admin" ? "contained" : "text"}
-              >
-                Админ
-              </Button>
-            </Stack>
-          ) : null}
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+            {role === "admin" ? (
+              <>
+                <Button
+                  component={RouterLink}
+                  to="/app"
+                  variant={section === "/app" ? "contained" : "text"}
+                >
+                  Кабинет
+                </Button>
+                <Button
+                  component={RouterLink}
+                  to="/admin"
+                  variant={section === "/admin" ? "contained" : "text"}
+                >
+                  Админ
+                </Button>
+              </>
+            ) : null}
+            <IconButton
+              aria-label={
+                mode === "dark"
+                  ? "Включить светлую тему"
+                  : "Включить тёмную тему"
+              }
+              onClick={toggleMode}
+              size="small"
+            >
+              <Typography component="span" sx={{ fontSize: 18, lineHeight: 1 }}>
+                {mode === "dark" ? "☀" : "☾"}
+              </Typography>
+            </IconButton>
+          </Stack>
         </Toolbar>
       </AppBar>
       <Container maxWidth="sm" sx={{ pt: 2 }}>
