@@ -159,8 +159,34 @@ update_deps() {
     "$ROOT/venv-api/bin/pip" install --disable-pip-version-check -r "$ROOT/requirements-api.txt"
 }
 
+ensure_node() {
+    if command -v npm >/dev/null 2>&1; then
+        local major
+        major=$(node -p "process.versions.node.split('.')[0]" 2>/dev/null || echo 0)
+        if [[ "$major" =~ ^[0-9]+$ ]] && (( major >= 18 )); then
+            return 0
+        fi
+        log "Node $(node -v 2>/dev/null || echo unknown) is too old for the miniapp build; installing Node 20"
+    else
+        log "npm is missing; installing Node 20"
+    fi
+    apt-get update
+    apt-get install -y ca-certificates curl gnupg
+    install -d -m 755 /etc/apt/keyrings
+    if [[ ! -f /etc/apt/keyrings/nodesource.gpg ]]; then
+        curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
+            | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg
+    fi
+    echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_20.x nodistro main" \
+        >/etc/apt/sources.list.d/nodesource.list
+    apt-get update
+    apt-get install -y nodejs
+    command -v npm >/dev/null 2>&1 || die "nodejs/npm install failed"
+    log "Node $(node -v), npm $(npm -v)"
+}
+
 build_frontend() {
-    command -v npm >/dev/null 2>&1 || die "npm is not installed"
+    ensure_node
     log "Building miniapp into ${WWW_ROOT}"
     install -d -m 755 "$WWW_ROOT"
     (
