@@ -9,6 +9,10 @@ server {
     ssl_session_cache shared:miniapp:10m;
     ssl_protocols TLSv1.2 TLSv1.3;
 
+    # Restore the real visitor IP from Cloudflare before proxying VLESS.
+    # sing-box reads X-Forwarded-For and uses it as Clash sourceIP for sessions.
+    include /etc/nginx/snippets/cloudflare-realip.nginx;
+
     root /var/www/vpn-miniapp;
     index index.html;
 
@@ -22,8 +26,10 @@ server {
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
+        # After real_ip, $remote_addr is the visitor. Pass only that value so
+        # sing-box does not keep a spoofable leftmost X-Forwarded-For entry.
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 1d;
         proxy_send_timeout 1d;
@@ -35,7 +41,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 60s;
     }
@@ -45,7 +51,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 60s;
     }

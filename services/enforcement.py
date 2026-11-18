@@ -7,6 +7,7 @@ import sb_store
 from services.policy import (
     bucket_start,
     excess_connection_ids,
+    is_loopback_session_source,
     match_connection,
     source_ip,
     traffic_deltas,
@@ -83,6 +84,14 @@ def observe_sessions(clash, now: datetime | None = None) -> list[str]:
     accounts = sb_store.list_accounts()
     raw = clash.connections()
     rows = _normalized(raw, accounts, now)
+    if rows:
+        loopback = sum(1 for row in rows if is_loopback_session_source(row["source_ip"]))
+        if loopback == len(rows):
+            log.warning(
+                "All %s Clash sources look like loopback; nginx is not passing "
+                "the real client IP via X-Forwarded-For (see deploy/vpn-miniapp.nginx)",
+                len(rows),
+            )
     sb_store.apply_session_snapshot(
         [
             {

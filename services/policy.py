@@ -193,8 +193,38 @@ def match_connection(metadata: dict, accounts: list[dict], chains: list | None =
     return None, protocol
 
 
+_LOOPBACK = {"127.0.0.1", "::1", "0.0.0.0", "::"}
+
+
+def _host_from_addr(value: str) -> str:
+    text = (value or "").strip()
+    if not text:
+        return ""
+    if text.startswith("["):
+        end = text.find("]")
+        if end > 1:
+            return text[1:end]
+    if text.count(":") == 1 and "." in text:
+        # IPv4 host:port from some Clash builds.
+        return text.split(":", 1)[0]
+    return text
+
+
 def source_ip(metadata: dict) -> str:
-    return str((metadata or {}).get("sourceIP") or (metadata or {}).get("sourceIp") or "")
+    """Client address reported by Clash/sing-box.
+
+    Behind nginx, sing-box uses the leftmost X-Forwarded-For value when present.
+    The edge config must pass the real visitor IP there; otherwise every user
+    collapses to 127.0.0.1 and active_sessions stays at 1.
+    """
+    meta = metadata or {}
+    raw = meta.get("sourceIP") or meta.get("sourceIp") or meta.get("source") or ""
+    return _host_from_addr(str(raw))
+
+
+def is_loopback_session_source(value: str) -> bool:
+    host = _host_from_addr(value)
+    return host in _LOOPBACK
 
 
 def bucket_start(now: datetime) -> str:

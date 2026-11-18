@@ -9,7 +9,8 @@ from services.reconcile import account_view
 from singbox.generator import public_ws_material
 
 SESSION_NOTE = (
-    "Сессии — это разные source IP, которые видит Clash API. "
+    "Сессии — это разные клиентские IP, которые sing-box видит через X-Forwarded-For "
+    "(nginx восстанавливает адрес из Cloudflare). "
     "Лимит не отклоняет рукопожатие: лишний адрес закрывается на следующем опросе. "
     "Два устройства за одним NAT выглядят как одно, а смена IP мобильной сети — как новая сессия."
 )

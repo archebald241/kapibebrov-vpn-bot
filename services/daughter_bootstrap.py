@@ -18,6 +18,7 @@ log = logging.getLogger(__name__)
 _DEPLOY = Path(__file__).resolve().parent.parent / "deploy"
 _NGINX_TEMPLATE = _DEPLOY / "daughter-edge.nginx.j2"
 _SINGBOX_TEMPLATE = _DEPLOY / "daughter-singbox.json.j2"
+_CLOUDFLARE_REALIP = _DEPLOY / "cloudflare-realip.nginx"
 
 # Cloudflare IP ranges used only to accept DNS that points at the proxy, not the origin.
 _CLOUDFLARE_NETS = (
@@ -263,6 +264,13 @@ WantedBy=multi-user.target
         raise BootstrapError(f"certbot failed:\n{(cert.stderr or cert.stdout).strip()}")
     log_lines.append((cert.stdout or "certbot ok").strip()[-1500:])
 
+    step("install -d -m 755 /etc/nginx/snippets")
+    write_file(
+        client,
+        "/etc/nginx/snippets/cloudflare-realip.nginx",
+        _CLOUDFLARE_REALIP.read_text(encoding="utf-8"),
+        mode=0o644,
+    )
     nginx_full = _render(_NGINX_TEMPLATE, domain=domain, ws_path=ws_path)
     write_file(client, f"/etc/nginx/sites-available/daughter-{domain}.conf", nginx_full, mode=0o644)
     step("nginx -t")
