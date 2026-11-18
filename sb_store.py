@@ -577,7 +577,17 @@ def apply_session_snapshot(observed: list[dict], seen_at: str):
     con.close()
 
 
-def list_session_events(telegram_id: int, limit: int = 100):
+def count_session_events(telegram_id: int) -> int:
+    con = _con()
+    row = con.execute(
+        "SELECT COUNT(*) AS n FROM sb_session_events WHERE telegram_id = ?",
+        (telegram_id,),
+    ).fetchone()
+    con.close()
+    return int(row["n"] if row else 0)
+
+
+def list_session_events(telegram_id: int, limit: int = 100, offset: int = 0):
     con = _con()
     rows = con.execute(
         """
@@ -585,9 +595,9 @@ def list_session_events(telegram_id: int, limit: int = 100):
         FROM sb_session_events
         WHERE telegram_id = ?
         ORDER BY started_at DESC, id DESC
-        LIMIT ?
+        LIMIT ? OFFSET ?
         """,
-        (telegram_id, limit),
+        (telegram_id, limit, offset),
     ).fetchall()
     con.close()
     return [dict(row) for row in rows]

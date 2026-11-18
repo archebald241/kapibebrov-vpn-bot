@@ -35,13 +35,22 @@ def me(request: Request):
 
 
 @router.get("/history")
-def history(request: Request):
+def history(request: Request, limit: int = 10, offset: int = 0):
     _session, account = _own_account(request)
-    samples = sb_store.list_samples(account["telegram_id"])
-    events = sb_store.list_session_events(account["telegram_id"])
+    if limit < 1 or limit > 50:
+        raise HTTPException(status_code=400, detail="limit must be between 1 and 50")
+    if offset < 0:
+        raise HTTPException(status_code=400, detail="offset must be >= 0")
+    telegram_id = account["telegram_id"]
+    samples = sb_store.list_samples(telegram_id)
+    total = sb_store.count_session_events(telegram_id)
+    events = sb_store.list_session_events(telegram_id, limit=limit, offset=offset)
     return {
         "traffic": samples,
         "connections": events,
+        "connections_total": total,
+        "connections_limit": limit,
+        "connections_offset": offset,
         "traffic_note": (
             "Трафик суммируется из опросов Clash API примерно раз в 5 секунд. "
             "Байты после последнего опроса и до закрытия потока могут не попасть в сумму. "

@@ -58,10 +58,6 @@ export type ClientState = {
   clash_subscription: string | null;
   client_config: { outbounds: unknown[] };
   nodes?: { name: string; host: string; port: number; path: string }[];
-  history?: {
-    traffic: Sample[];
-    connections: SessionEvent[];
-  };
 };
 
 export type Dashboard = {

@@ -28,45 +28,49 @@ function sectionOf(
 export function AdminPage() {
   const location = useLocation();
   const section = sectionOf(location.pathname);
+  const hideNav = /^\/admin\/users\/\d+$/.test(location.pathname);
+
   return (
     <Stack spacing={2}>
-      <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
-        <Button
-          component={RouterLink}
-          to="/admin"
-          variant={section === "home" ? "contained" : "text"}
-        >
-          Сводка
-        </Button>
-        <Button
-          component={RouterLink}
-          to="/admin/users"
-          variant={section === "users" ? "contained" : "text"}
-        >
-          Пользователи
-        </Button>
-        <Button
-          component={RouterLink}
-          to="/admin/servers"
-          variant={section === "servers" ? "contained" : "text"}
-        >
-          Сервера
-        </Button>
-        <Button
-          component={RouterLink}
-          to="/admin/audit"
-          variant={section === "audit" ? "contained" : "text"}
-        >
-          Журнал
-        </Button>
-        <Button
-          component={RouterLink}
-          to="/admin/server"
-          variant={section === "server" ? "contained" : "text"}
-        >
-          Сервер
-        </Button>
-      </Stack>
+      {hideNav ? null : (
+        <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
+          <Button
+            component={RouterLink}
+            to="/admin"
+            variant={section === "home" ? "contained" : "text"}
+          >
+            Сводка
+          </Button>
+          <Button
+            component={RouterLink}
+            to="/admin/users"
+            variant={section === "users" ? "contained" : "text"}
+          >
+            Пользователи
+          </Button>
+          <Button
+            component={RouterLink}
+            to="/admin/servers"
+            variant={section === "servers" ? "contained" : "text"}
+          >
+            Сервера
+          </Button>
+          <Button
+            component={RouterLink}
+            to="/admin/audit"
+            variant={section === "audit" ? "contained" : "text"}
+          >
+            Журнал
+          </Button>
+          <Button
+            component={RouterLink}
+            to="/admin/server"
+            variant={section === "server" ? "contained" : "text"}
+          >
+            Сервер
+          </Button>
+        </Stack>
+      )}
       <Routes>
         <Route index element={<DashboardPage />} />
         <Route path="users" element={<UsersPage />} />
