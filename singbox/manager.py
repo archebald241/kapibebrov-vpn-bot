@@ -200,10 +200,15 @@ class SingboxManager:
             return False
         for line in proc.stdout.splitlines():
             parts = line.split()
-            if len(parts) < 5 or not parts[0].startswith("tcp"):
+            if not parts:
                 continue
-            local = parts[4]
-            port = local.rsplit(":", 1)[-1]
-            if port == expected and ("127.0.0.1" in local or "[::1]" in local):
-                return True
+            # iproute2 may print "tcp LISTEN ... addr:port" or "LISTEN ... addr:port".
+            if parts[0] not in {"tcp", "tcp6", "LISTEN"} and not parts[0].startswith("tcp"):
+                continue
+            for token in parts:
+                if ":" not in token:
+                    continue
+                port = token.rsplit(":", 1)[-1]
+                if port == expected and ("127.0.0.1" in token or "[::1]" in token):
+                    return True
         return False
