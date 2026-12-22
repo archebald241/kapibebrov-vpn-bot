@@ -1,10 +1,10 @@
 server {
     listen 443 ssl;
     listen [::]:443 ssl;
-    server_name vpn.kapitanov.site;
+    server_name __DOMAIN__;
 
-    ssl_certificate /etc/letsencrypt/live/vpn.kapitanov.site/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/vpn.kapitanov.site/privkey.pem;
+    ssl_certificate /etc/letsencrypt/live/__CERT__/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/__CERT__/privkey.pem;
     ssl_session_timeout 1d;
     ssl_session_cache shared:miniapp:10m;
     ssl_protocols TLSv1.2 TLSv1.3;
@@ -20,7 +20,7 @@ server {
     add_header Referrer-Policy no-referrer always;
     add_header Cache-Control "no-store" always;
 
-    location = /edge-4c8f1a6b {
+    location = __WS_PATH__ {
         proxy_pass http://127.0.0.1:18080;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;

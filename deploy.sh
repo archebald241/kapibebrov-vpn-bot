@@ -1,106 +1,112 @@
 #!/usr/bin/env bash
-# Rare infra refresh on the current server: nginx site, Cloudflare real_ip
-# snippet and vpn-miniapp systemd unit.
-#
-# Run as root from the checkout (/root/vpn-manager):
-#   ./deploy.sh
-#
-# Does not pull code, build the miniapp, renew certificates or restart
-# sing-box. For day-to-day app updates use ./update.sh
-# For a blank server keep using bootstrap.sh + state.tar.gz.
-
 set -euo pipefail
-export LANG=C.UTF-8
-export LC_ALL=C.UTF-8
+export LANG=C.UTF-8 LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
+umask 022
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+cd "$ROOT"
+die() { echo "ERROR: $*" >&2; exit 1; }
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-NGINX_SITE_SRC="$ROOT/deploy/vpn-miniapp.nginx"
-NGINX_SITE_DST="/etc/nginx/sites-available/vpn-miniapp"
-CF_REALIP_SRC="$ROOT/deploy/cloudflare-realip.nginx"
-CF_REALIP_DST="/etc/nginx/snippets/cloudflare-realip.nginx"
-UNIT_SRC="$ROOT/deploy/vpn-miniapp.service"
-UNIT_DST="/etc/systemd/system/vpn-miniapp.service"
-
-log() { printf '==> %s\n' "$*"; }
-die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
-
-usage() {
-    cat <<'EOF'
-Usage: ./deploy.sh
-
-  Refreshes nginx site, Cloudflare real_ip snippet and vpn-miniapp unit.
-  Certificates are left as-is (existing live/ directory name is preserved).
-  Day-to-day app updates: ./update.sh
-EOF
-}
-
-if [[ "${1-}" == "-h" || "${1-}" == "--help" ]]; then
-    usage
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+    echo "Usage: sudo ./deploy.sh (Debian/Ubuntu with systemd, DNS and TCP 80/443 ready)"
     exit 0
 fi
-[[ $# -eq 0 ]] || die "Unknown argument: $1 (see --help)"
+[[ $# == 0 && $EUID == 0 ]] || die "Run sudo ./deploy.sh"
+[[ -d /run/systemd/system && -x /usr/bin/apt-get ]] || die "Requires Debian/Ubuntu with systemd"
+[[ $ROOT =~ ^/[a-zA-Z0-9_./-]+$ ]] || die "Use a simple checkout path without spaces"
 
-[[ "$(id -u)" -eq 0 ]] || die "Run as root"
-[[ -f "$ROOT/.env" ]] || die "Missing $ROOT/.env"
-[[ -f "$NGINX_SITE_SRC" && -f "$CF_REALIP_SRC" ]] || die "Missing files under deploy/"
+if [[ ! -f .env ]]; then
+    read -rs -p 'BOT_TOKEN=' BOT_TOKEN
+    echo
+    read -r -p 'ADMIN_TELEGRAM_ID=' ADMIN_TELEGRAM_ID
+    read -r -p 'DOMEN=' DOMEN
+fi
+if ! command -v python3 >/dev/null; then
+    apt-get update
+    apt-get install -y python3
+fi
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || die "Python 3.10+ required"
+settings=$(BOT_TOKEN="${BOT_TOKEN:-}" ADMIN_TELEGRAM_ID="${ADMIN_TELEGRAM_ID:-}" DOMEN="${DOMEN:-}" python3 deploy/bootstrap.py)
+unset BOT_TOKEN ADMIN_TELEGRAM_ID DOMEN
+read -r domain ws_path <<< "$settings"
 
-read_env_domain() {
-    local origin host
-    origin=$(awk -F= '/^MINIAPP_ORIGIN=/{print substr($0, index($0,$2)); exit}' "$ROOT/.env" | tr -d '\r')
-    host=$(awk -F= '/^VPN_ENDPOINT_HOST=/{print substr($0, index($0,$2)); exit}' "$ROOT/.env" | tr -d '\r')
-    if [[ -z "$host" ]]; then
-        host=$(awk -F= '/^SERVER_IP=/{print substr($0, index($0,$2)); exit}' "$ROOT/.env" | tr -d '\r')
-    fi
-    if [[ -n "$origin" ]]; then
-        origin=${origin#https://}
-        origin=${origin#http://}
-        origin=${origin%%/*}
-        printf '%s' "$origin"
-        return
-    fi
-    printf '%s' "$host"
-}
+apt-get update
+apt-get install -y ca-certificates curl gnupg git python3-venv nginx certbot
+if [[ ! -x /usr/bin/sing-box ]]; then
+    install -d -m 755 /etc/apt/keyrings
+    curl -fsSL https://sing-box.app/gpg.key -o /etc/apt/keyrings/sagernet.asc
+    cat >/etc/apt/sources.list.d/sagernet.sources <<'REPO'
+Types: deb
+URIs: https://deb.sagernet.org/
+Suites: *
+Components: *
+Signed-By: /etc/apt/keyrings/sagernet.asc
+REPO
+    apt-get update
+    apt-get -o Dpkg::Options::=--force-confold install -y sing-box
+fi
+chmod 600 /etc/sing-box/config.json
+/usr/bin/sing-box check -c /etc/sing-box/config.json
+install -d -m 700 /var/backups/sing-box
+python3 -m venv venv
+python3 -m venv venv-api
+WWW_ROOT=/var/www/vpn-miniapp ./update.sh --skip-git --no-restart
+(umask 077; venv-api/bin/python -c 'import database; database.init()')
+chmod 600 vpn.db
 
-main() {
-    local domain cert_name existing
-    umask 022
-    domain=$(read_env_domain)
-    [[ -n "$domain" ]] || die "Cannot detect domain from .env (MINIAPP_ORIGIN / VPN_ENDPOINT_HOST)"
-
-    log "Installing Cloudflare real_ip snippet"
-    install -d -m 755 /etc/nginx/snippets
-    install -m 644 "$CF_REALIP_SRC" "$CF_REALIP_DST"
-
-    log "Installing nginx site for ${domain}"
-    install -d -m 755 /etc/nginx/sites-available /etc/nginx/sites-enabled
-    cert_name="$domain"
-    if [[ -f "$NGINX_SITE_DST" ]]; then
-        existing=$(sed -n 's|.*ssl_certificate /etc/letsencrypt/live/\([^/]*\)/fullchain.pem;|\1|p' "$NGINX_SITE_DST" | head -n1)
-        if [[ -n "$existing" && -d "/etc/letsencrypt/live/$existing" ]]; then
-            cert_name="$existing"
+install -d -m 755 /var/www/vpn-acme /etc/nginx/snippets
+install -m 644 deploy/cloudflare-realip.nginx /etc/nginx/snippets/
+site=/etc/nginx/sites-available/vpn-miniapp
+install_site() {
+    local name=$1
+    local dst=/etc/nginx/sites-available/$name
+    cat > "$dst.new"
+    if [[ -f $dst ]]; then cp "$dst" "$dst.previous"; fi
+    mv "$dst.new" "$dst"
+    ln -sfn "$dst" "/etc/nginx/sites-enabled/$name"
+    if ! nginx -t; then
+        if [[ -f $dst.previous ]]; then
+            mv "$dst.previous" "$dst"
+        else
+            unlink "/etc/nginx/sites-enabled/$name"
         fi
+        die "nginx config failed validation"
     fi
-    if [[ ! -d "/etc/letsencrypt/live/$cert_name" ]]; then
-        die "Certificate directory missing: /etc/letsencrypt/live/$cert_name"
-    fi
-
-    sed \
-        -e "s/server_name vpn\\.kapitanov\\.site;/server_name ${domain};/" \
-        -e "s|/etc/letsencrypt/live/vpn\\.kapitanov\\.site/|/etc/letsencrypt/live/${cert_name}/|g" \
-        "$NGINX_SITE_SRC" >"$NGINX_SITE_DST"
-    chmod 644 "$NGINX_SITE_DST"
-    ln -sfn "$NGINX_SITE_DST" /etc/nginx/sites-enabled/vpn-miniapp
-    rm -f /etc/nginx/sites-enabled/default
-
-    if [[ -f "$UNIT_SRC" ]]; then
-        log "Refreshing vpn-miniapp systemd unit"
-        install -m 644 "$UNIT_SRC" "$UNIT_DST"
-        systemctl daemon-reload
-    fi
-
-    nginx -t
-    systemctl reload nginx
-    log "Infra deploy finished (certs unchanged, panel not rebuilt)"
+    rm -f "$dst.previous"
+    systemctl reload-or-restart nginx
 }
 
-main "$@"
+systemctl enable nginx
+sed "s/__DOMAIN__/$domain/g" deploy/http.nginx | install_site vpn-acme
+cert=$domain
+if [[ -f $site ]]; then
+    existing=$(sed -n 's|.*ssl_certificate /etc/letsencrypt/live/\([^/]*\)/fullchain.pem;|\1|p' "$site")
+    if [[ $existing == "$domain"-[0-9][0-9][0-9][0-9] ]]; then cert=$existing; fi
+fi
+install -d -m 755 /etc/letsencrypt/renewal-hooks/deploy
+printf '%s\n' '#!/bin/sh' 'nginx -t && systemctl reload nginx' >/etc/letsencrypt/renewal-hooks/deploy/vpn-nginx
+chmod 755 /etc/letsencrypt/renewal-hooks/deploy/vpn-nginx
+certbot certonly --webroot -w /var/www/vpn-acme --cert-name "$cert" -d "$domain" \
+    --non-interactive --agree-tos --register-unsafely-without-email --keep-until-expiring
+systemctl enable --now certbot.timer
+sed -e "s/__DOMAIN__/$domain/g" -e "s/__CERT__/$cert/g" -e "s|__WS_PATH__|$ws_path|g" \
+    deploy/vpn-miniapp.nginx | install_site vpn-miniapp
+
+install -m 644 deploy/sing-box.service /etc/systemd/system/
+for unit in vpn-miniapp vpn-manager; do
+    sed "s|__ROOT__|$ROOT|g" "deploy/$unit.service" >"/etc/systemd/system/$unit.service"
+done
+systemctl daemon-reload
+systemctl enable sing-box vpn-miniapp vpn-manager
+systemctl restart sing-box
+systemctl restart vpn-miniapp
+curl -fsS --retry 10 --retry-delay 1 --retry-connrefused --resolve "$domain:443:127.0.0.1" \
+    "https://$domain/api/health" >/dev/null
+systemctl restart vpn-manager
+sleep 3
+for service in nginx sing-box vpn-miniapp vpn-manager; do
+    systemctl is-active --quiet "$service" || die "Check journalctl -u $service"
+done
+if [[ -e .git && -z "$(git status --porcelain)" ]]; then
+    git rev-parse HEAD > "$(git rev-parse --git-path vpn-applied)"
+fi
+echo "Ready: https://$domain — send /start to the bot"

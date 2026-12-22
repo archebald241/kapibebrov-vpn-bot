@@ -1,0 +1,11 @@
+[Unit]
+Description=VPN sing-box
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/sing-box run -c /etc/sing-box/config.json
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

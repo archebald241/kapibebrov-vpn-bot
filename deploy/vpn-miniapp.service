@@ -5,9 +5,9 @@ Wants=sing-box.service
 
 [Service]
 User=root
-WorkingDirectory=/root/vpn-manager
-EnvironmentFile=/root/vpn-manager/.env
-ExecStart=/root/vpn-manager/venv-api/bin/uvicorn api.main:app --host 127.0.0.1 --port 8787
+WorkingDirectory=__ROOT__
+EnvironmentFile=__ROOT__/.env
+ExecStart=__ROOT__/venv-api/bin/uvicorn api.main:app --host 127.0.0.1 --port 8787
 Restart=always
 RestartSec=3
 
